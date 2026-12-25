@@ -1,4 +1,4 @@
-do
+	do
 		local function buildV2()
 			local RLV2_VERSION = "2.0"
 			local mainFrame = window and window.MainFrame
@@ -153,11 +153,14 @@ do
 			end
 
 			local function formatRate(value)
-				local v = math.max(0, tonumber(value) or 0)
-				if v >= 1024 then
-					return string.format("%.2f", v / 1024), "MB/s"
+				local v = tonumber(value) or 0
+				if v < 0 then
+					v = 0
 				end
-				return string.format("%.1f", v), "KB/s"
+				if v >= 1000 then
+					return string.format("%.2f", v / 1000), "Mbps"
+				end
+				return string.format("%.1f", v), "Kbps"
 			end
 
 			local function niceStep(v)
@@ -615,7 +618,7 @@ do
 				avatarUrl = "",
 				avatarTried = false,
 				avatarBusy = false,
-				lastCubeDraw = 0,
+				lastCubeDraw = -1e9,
 				cubeAngle = 0,
 				pageHost = nil,
 				root = nil,
@@ -881,7 +884,7 @@ do
 			}, rail)
 			corner(railAvatar, 6)
 			stroke(railAvatar, C.borderMid, 1, 0.2)
-			local railAvatarTxt = makeText(railAvatar, "Initials", initials, 0, 0, 38, 38, { size = 11, bold = true, xalign = Enum.TextXAlignment.Center, z = 6, color = C.sub })
+			local railAvatarTxt = makeText(railAvatar, "Initials", initials, 0, 0, 38, 38, { size = 11, bold = true, xalign = Center, z = 6, color = C.sub })
 			local railAvatarImg = new("ImageLabel", {
 				Name = "Thumb",
 				BackgroundTransparency = 1,
@@ -904,7 +907,7 @@ do
 				end
 			end)
 
-			local brandFooter = makeText(rail, "BrandFooter", "RESONANCELAB", 3, 868, 55, 14, { size = 7, bold = true, xalign = Enum.TextXAlignment.Center, color = C.sub, z = 5 })
+			local brandFooter = makeText(rail, "BrandFooter", "RESONANCELAB", 3, 868, 55, 14, { size = 7, bold = true, xalign = Center, color = C.sub, z = 5 })
 			brandFooter.TextWrapped = false
 			brandFooter.TextScaled = true
 
@@ -1060,7 +1063,7 @@ do
 				Name = "PageHost",
 				BackgroundColor3 = C.page,
 				BorderSizePixel = 0,
-				Size = UDim2.fromOffset(898, 798),
+				Size = UDim2.fromOffset(898, 803),
 				Position = UDim2.fromOffset(62, 65),
 				ClipsDescendants = true,
 				Visible = false,
@@ -1113,9 +1116,8 @@ do
 						vp = camera.ViewportSize
 					end
 				end)
-				local margin = math.min(vp.X, vp.Y) < 600 and 16 or 80
-				local s = math.min((vp.X - margin) / 960, (vp.Y - margin) / 894)
-				stageScale.Scale = clamp(s, 0.3, 1)
+				local s = math.min((vp.X - 80) / 960, (vp.Y - 80) / 894)
+				stageScale.Scale = clamp(s, 0.55, 1)
 			end
 			S.updateScale = updateScale
 
@@ -1569,8 +1571,9 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 					Position = UDim2.fromOffset(x, y),
 					ZIndex = 3,
 				}, dashboard)
-				corner(card, 4)
-				local st = stroke(card, C.border, 1, 0)
+				-- Cantos mais suaves e contorno discreto, sem alterar a paleta original.
+				corner(card, 8)
+				local st = stroke(card, C.border, 1, 0.18)
 				pcall(function()
 					local g = Instance.new("UIGradient")
 					g.Rotation = 90
@@ -1804,9 +1807,10 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 				fpsCard.HoverAt = hoverAt
 				plot.MouseMoved:Connect(function(mx)
 					local aw = plot.AbsoluteSize.X
-					if aw > 0 then
-						hoverAt((mx - plot.AbsolutePosition.X) / aw * 498)
+					if aw and aw > 0 then
+						mx = mx / aw * 498
 					end
+					hoverAt(mx)
 				end)
 				plot.MouseLeave:Connect(function()
 					fpsCard.HoverLine.Visible = false
@@ -2038,11 +2042,6 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 				if (not wasAnim) and after == before and not hoverOn then
 					return
 				end
-				local finished = wasAnim and not S.fpsAnimOn
-				if not finished and now - (S.lastPlotDraw or 0) < 1 / 30 then
-					return
-				end
-				S.lastPlotDraw = now
 				fpsApplyFrame(S.fpsDisp, S.fpsNorm, S.fpsDispTop)
 			end
 
@@ -2129,23 +2128,39 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 				if not card then
 					return
 				end
+				local maxP = math.max(1, maxPlayers or 0)
 				local p = math.max(0, players or 0)
-				local m = math.max(0, maxPlayers or 0)
-				if S.gridPlayers == p and S.gridMax == m then
+				local white = math.min(80, p * 3)
+				local gray = (white < 80) and 1 or 0
+				if S.gridWhite == white and S.gridGray == gray then
 					return
 				end
-				S.gridPlayers, S.gridMax = p, m
-				local ratio = m > 0 and clamp(p / m, 0, 1) or 0
-				local white = math.floor(ratio * 80 + 0.5)
+				S.gridWhite = white
+				S.gridGray = gray
 				for i = 1, 80 do
 					local cell = card.Cells[i]
-					local isNext = i == white + 1 and p < m
-					cell.BackgroundColor3 = i <= white and C.text or (isNext and C.sub or C.cell)
-					cell.BackgroundTransparency = isNext and 0.1 or 0
+					if i <= white then
+						cell.BackgroundColor3 = C.text
+						cell.BackgroundTransparency = 0
+					elseif i == white + 1 and gray == 1 then
+						cell.BackgroundColor3 = C.sub
+						cell.BackgroundTransparency = 0.1
+					else
+						cell.BackgroundColor3 = C.cell
+						cell.BackgroundTransparency = 0
+					end
 				end
-				card.OpenSlots.Text = string.format("%d open slots", math.max(0, m - p))
-				card.Percent.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
-				card.Players.Text = string.format('<font color="#f0f4f3"><b>%d</b></font><font color="#9aa2a0"> / %d</font>', p, m)
+				local openSlots = math.max(0, maxP - p)
+				if maxPlayers <= 0 then
+					openSlots = 0
+				end
+				card.OpenSlots.Text = string.format("%d open slots", openSlots)
+				local pct = 0
+				if maxPlayers > 0 then
+					pct = math.floor(p / maxPlayers * 100 + 0.5)
+				end
+				card.Percent.Text = tostring(pct) .. "%"
+				card.Players.Text = string.format('<font color="#f0f4f3"><b>%d</b></font><font color="#9aa2a0"> / %d</font>', p, maxPlayers or 0)
 			end
 
 			local function updateSessionHealth(health, maxHealth)
@@ -2871,11 +2886,8 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 				end
 				if S.netAnimOn then
 					netAdvanceSeries(S.animClock)
-					if not S.netAnimOn or S.animClock - (S.lastNetDraw or 0) >= 1 / 30 then
-						S.lastNetDraw = S.animClock
-						downApplyFrame(S.downDisp, S.downNorm, S.downDispTop)
-						upApplyFrame(S.upDisp, S.upNorm, S.upDispTop)
-					end
+					downApplyFrame(S.downDisp, S.downNorm, S.downDispTop)
+					upApplyFrame(S.upDisp, S.upNorm, S.upDispTop)
 				end
 				if dt and dt > 0 then
 					local td, tu = S.downNow or 0, S.upNow or 0
@@ -2899,6 +2911,13 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 				if not q then
 					return
 				end
+				-- O elemento decorativo nao precisa ser redesenhado a cada frame.
+				-- Limita as escritas de propriedades a 30 FPS, mantendo a animacao fluida.
+				local now = S.animClock or 0
+				if now - (S.lastCubeDraw or -1e9) < (1 / 30) then
+					return
+				end
+				S.lastCubeDraw = now
 				local t = S.cubeAngle
 				q.Ring1.Rotation = t * 0.5
 				q.Ring2.Rotation = -t * 0.8
@@ -3561,7 +3580,15 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 					return
 				end
 				local to = tonumber(S.drawerTo) or 0
-				if S.drawerBusy or (S.drawerP or 0) ~= to then
+				local current = tonumber(S.drawerP) or 0
+				-- Evita recalcular easing e escrever Position enquanto o drawer esta parado.
+				if not S.drawerBusy and math.abs(current - to) < 0.0001 then
+					if (not S.drawerOpen) and current <= 0.0001 and drawer.Visible then
+						drawer.Visible = false
+					end
+					return
+				end
+				if S.drawerBusy or current ~= to then
 					local dur = tonumber(S.drawerDur) or 0
 					local p = 1
 					if dur > 0 then
@@ -4349,15 +4376,12 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 			end)
 
 			-- ================= init + cleanup =================
-			task.spawn(function()
-				local ok, country = pcall(function()
-					return LocalizationService:GetCountryRegionForPlayerAsync(localPlayer)
-				end)
-				if ok and country and not S.unloaded and S.regionAuto then
-					S.regionIndex = pickRegionForCountry(country)
-					updateRegionsUi(S.ping)
-				end
+			local okC, country = pcall(function()
+				return LocalizationService:GetCountryRegionForPlayerAsync(localPlayer)
 			end)
+			if okC and country then
+				S.regionIndex = pickRegionForCountry(country)
+			end
 			updateProtectionUi()
 			updateRegionsUi(0)
 			updateNetUi()
@@ -4366,193 +4390,6 @@ local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,4
 			fetchAvatar()
 			S.mode = "v1"
 			activateV2()
-
-			do
-				local okTheme, themeErr = pcall(function()
-					local rgb = Color3.fromRGB
-					local ACCENT = rgb(255, 46, 77)
-					local ACCENT_SOFT = rgb(128, 34, 50)
-
-					local function key(c)
-						return string.format("%d,%d,%d", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
-					end
-					local function map(list)
-						local out = {}
-						for _, pair in ipairs(list) do
-							out[key(pair[1])] = pair[2]
-						end
-						return out
-					end
-
-					local BG = map({
-						{ C.page, rgb(7, 7, 9) },
-						{ C.card, rgb(18, 17, 22) },
-						{ C.header, rgb(11, 10, 14) },
-						{ C.footer, rgb(13, 12, 16) },
-						{ C.rail, rgb(11, 10, 14) },
-						{ C.input, rgb(22, 20, 27) },
-						{ C.hover, rgb(36, 27, 35) },
-						{ C.active, rgb(56, 24, 36) },
-						{ C.cell, rgb(40, 34, 43) },
-						{ C.line, rgb(40, 33, 42) },
-						{ C.land, rgb(92, 66, 80) },
-						{ C.pink, rgb(255, 120, 140) },
-						{ C.sub, rgb(190, 120, 135) },
-						{ C.white, ACCENT },
-						{ C.text, ACCENT },
-						{ rgb(232, 236, 234), ACCENT },
-						{ rgb(122, 129, 126), ACCENT_SOFT },
-						{ rgb(13, 17, 16), rgb(11, 9, 13) },
-						{ rgb(24, 29, 28), rgb(38, 14, 22) },
-						{ rgb(34, 40, 38), rgb(62, 18, 30) },
-					})
-					local TEXT = map({
-						{ C.text, rgb(248, 244, 247) },
-						{ C.sub, rgb(174, 162, 174) },
-						{ C.dim, rgb(118, 104, 118) },
-					})
-					local IMAGE = map({
-						{ C.sub, rgb(174, 162, 174) },
-						{ C.dim, rgb(118, 104, 118) },
-						{ rgb(196, 202, 200), ACCENT },
-						{ rgb(111, 119, 117), ACCENT_SOFT },
-					})
-					local STROKE = map({
-						{ C.border, rgb(58, 44, 56) },
-						{ C.borderMid, rgb(128, 64, 82) },
-						{ C.line, rgb(46, 36, 46) },
-						{ C.white, ACCENT },
-						{ rgb(154, 161, 159), ACCENT_SOFT },
-						{ rgb(213, 218, 216), ACCENT },
-					})
-
-					local seen = setmetatable({}, { __mode = "k" })
-					local function watch(inst, prop, colors)
-						local function swap()
-							local new_ = colors[key(inst[prop])]
-							if new_ then
-								inst[prop] = new_
-							end
-						end
-						swap()
-						inst:GetPropertyChangedSignal(prop):Connect(swap)
-					end
-					local function skin(inst)
-						if seen[inst] then
-							return
-						end
-						seen[inst] = true
-						if inst:IsA("UIStroke") then
-							watch(inst, "Color", STROKE)
-						elseif inst:IsA("GuiObject") then
-							watch(inst, "BackgroundColor3", BG)
-							if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
-								watch(inst, "TextColor3", TEXT)
-								if inst:IsA("TextLabel") and inst.RichText then
-									local function rich()
-										local t = inst.Text
-										local n = t:gsub("#9aa2a0", "#aea2ae"):gsub("#f0f4f3", "#f8f4f7")
-										if n ~= t then
-											inst.Text = n
-										end
-									end
-									rich()
-									inst:GetPropertyChangedSignal("Text"):Connect(rich)
-								end
-							elseif inst:IsA("ImageLabel") then
-								watch(inst, "ImageColor3", IMAGE)
-							end
-						end
-					end
-
-					local function round(inst, radius)
-						local c = inst:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
-						c.CornerRadius = UDim.new(0, radius)
-						c.Parent = inst
-					end
-					local function gradient(inst, a, b, rotation)
-						local g = inst:FindFirstChildOfClass("UIGradient") or Instance.new("UIGradient")
-						g.Color = ColorSequence.new(a, b)
-						g.Rotation = rotation
-						g.Parent = inst
-						return g
-					end
-
-					for _, inst in ipairs(root:GetDescendants()) do
-						skin(inst)
-					end
-					skin(root)
-					root.DescendantAdded:Connect(skin)
-
-					-- moldura da janela
-					round(stage, 14)
-					local frameStroke = stage:FindFirstChildOfClass("UIStroke")
-					if frameStroke then
-						frameStroke.Color = rgb(255, 255, 255)
-						frameStroke.Thickness = 1.5
-						frameStroke.Transparency = 0
-						gradient(frameStroke, ACCENT, rgb(48, 34, 48), 55)
-					end
-
-					-- cards: profundidade, cantos, linha de destaque e brilho no hover
-					local dashboard = S.dashboard
-					for _, card in ipairs(dashboard:GetChildren()) do
-						if card:IsA("Frame") then
-							round(card, 12)
-							gradient(card, rgb(255, 255, 255), rgb(178, 172, 184), 90)
-							local top = new("Frame", {
-								Name = "AccentLine",
-								BackgroundColor3 = ACCENT,
-								BorderSizePixel = 0,
-								Size = UDim2.new(1, -32, 0, 2),
-								Position = UDim2.fromOffset(16, 0),
-								ZIndex = 12,
-							}, card)
-							local fade = Instance.new("UIGradient")
-							fade.Transparency = NumberSequence.new({
-								NumberSequenceKeypoint.new(0, 1),
-								NumberSequenceKeypoint.new(0.5, 0),
-								NumberSequenceKeypoint.new(1, 1),
-							})
-							fade.Parent = top
-							local st = card:FindFirstChildOfClass("UIStroke")
-							if st then
-								card.MouseEnter:Connect(function()
-									tweenProp(st, "Color", ACCENT_SOFT, 0.18, "outCubic")
-								end)
-								card.MouseLeave:Connect(function()
-									tweenProp(st, "Color", rgb(58, 44, 56), 0.25, "outCubic")
-								end)
-							end
-						end
-					end
-
-					-- grade alinhada
-					local layout = {
-						DownloadCard = { 77, 602, 286 },
-						UploadCard = { 374, 602, 273 },
-						QuickAccessCard = { 658, 602, 285 },
-					}
-					for name, box in pairs(layout) do
-						local card = dashboard:FindFirstChild(name)
-						if card then
-							card.Position = UDim2.fromOffset(box[1], box[2])
-							card.Size = UDim2.fromOffset(box[3], 243)
-						end
-					end
-
-					-- logo do rail em destaque
-					local rail = stage:FindFirstChild("Rail")
-					local logo = rail and rail:FindFirstChild("Ic___logo")
-					if logo then
-						logo.ImageColor3 = ACCENT
-					end
-				end)
-				if not okTheme then
-					warn("resonancelab tema: " .. tostring(themeErr))
-				end
-			end
-
 
 			registerCleanup(function()
 				S.unloaded = true
