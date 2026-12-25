@@ -1,0 +1,4614 @@
+do
+		local function buildV2()
+			local RLV2_VERSION = "2.0"
+			local mainFrame = window and window.MainFrame
+			if not mainFrame or not tabPages or not toggles or not uiLib then
+				return
+			end
+			local mainHost = mainFrame.Parent
+			if mainFrame:FindFirstChild("RLV2Root") then
+				return
+			end
+			if mainHost and mainHost:FindFirstChild("RLV2Root") then
+				return
+			end
+			local staleFloat = mainFrame:FindFirstChild("RLV2FloatButton")
+			if staleFloat then
+				staleFloat:Destroy()
+			end
+			-- RLV2Root vive como irmao do MainFrame no ScreenGui: a restauracao
+			-- diferida de ResonanceUI (LoadJSON) reposiciona o MainFrame e nao pode
+			-- arrastar o layout 2.0 junto.
+
+			local RunService = game:GetService("RunService")
+			local Players = game:GetService("Players")
+			local Stats = game:GetService("Stats")
+			local LocalizationService = game:GetService("LocalizationService")
+			local localPlayer = Players.LocalPlayer
+			local camera = workspace.CurrentCamera
+
+			local GOTHAM = Font.fromEnum(Enum.Font.Gotham)
+			local GOTHAM_BOLD = GOTHAM
+			pcall(function()
+				GOTHAM_BOLD = Font.fromEnum(Enum.Font.GothamBold)
+			end)
+			local MONO = GOTHAM
+			pcall(function()
+				MONO = Font.fromEnum(Enum.Font.RobotoMono)
+			end)
+
+			-- paleta medida nos frames 4K do video de referencia (Aperture)
+			local C = {
+				page = Color3.fromRGB(16, 20, 19),
+				card = Color3.fromRGB(19, 23, 22),
+				cardTop = Color3.fromRGB(24, 28, 27),
+				header = Color3.fromRGB(17, 21, 20),
+				footer = Color3.fromRGB(23, 27, 26),
+				rail = Color3.fromRGB(17, 21, 20),
+				input = Color3.fromRGB(12, 15, 14),
+				panel = Color3.fromRGB(15, 19, 18),
+				border = Color3.fromRGB(74, 79, 78),
+				borderMid = Color3.fromRGB(106, 110, 109),
+				borderTop = Color3.fromRGB(135, 139, 138),
+				line = Color3.fromRGB(42, 47, 46),
+				text = Color3.fromRGB(240, 244, 243),
+				sub = Color3.fromRGB(160, 168, 166),
+				dim = Color3.fromRGB(104, 112, 110),
+				grid = Color3.fromRGB(240, 244, 243),
+				land = Color3.fromRGB(88, 96, 96),
+				pink = Color3.fromRGB(222, 83, 122),
+				green = Color3.fromRGB(61, 220, 132),
+				white = Color3.fromRGB(255, 255, 255),
+				black = Color3.fromRGB(0, 0, 0),
+				cell = Color3.fromRGB(42, 46, 45),
+				hover = Color3.fromRGB(28, 33, 32),
+				active = Color3.fromRGB(42, 46, 45),
+			}
+
+			-- >>> PURE_BEGIN
+			local REGIONS = {
+				{ code = "FRA", city = "Frankfurt", zone = "Europe", tr = "~2430 km", fiberMin = nil, lat = 50.1109, lon = 8.6821 },
+				{ code = "DFW", city = "Dallas", zone = "North America", tr = "~10632 km", fiberMin = 106, lat = 32.7767, lon = -96.7970 },
+				{ code = "TYO", city = "Tokyo", zone = "Asia", tr = "~8651 km", fiberMin = 87, lat = 35.6762, lon = 139.6503 },
+			}
+			local CITY_DOTS = {
+				{ lat = 50.1109, lon = 8.6821 },
+				{ lat = 51.5072, lon = -0.1276 },
+				{ lat = 40.7128, lon = -74.0060 },
+				{ lat = 32.7767, lon = -96.7970 },
+				{ lat = -23.5505, lon = -46.6333 },
+				{ lat = 35.6762, lon = 139.6503 },
+				{ lat = 1.3521, lon = 103.8198 },
+				{ lat = 19.0760, lon = 72.8777 },
+				{ lat = -33.8688, lon = 151.2093 },
+				{ lat = -26.2041, lon = 28.0473 },
+			}
+			local ASIA_CC = { CN = true, JP = true, KR = true, TW = true, HK = true, SG = true, TH = true, VN = true, PH = true, ID = true, MY = true, IN = true, PK = true, BD = true, LK = true, MM = true, KH = true, LA = true, MN = true, NP = true }
+			local AMERICAS_CC = { US = true, CA = true, MX = true, BR = true, AR = true, CL = true, CO = true, PE = true, VE = true, EC = true, BO = true, PY = true, UY = true, CR = true, PA = true, GT = true, HN = true, SV = true, NI = true, DO = true, CU = true, JM = true, TT = true, PR = true }
+
+			local function clamp(v, lo, hi)
+				if v < lo then
+					return lo
+				end
+				if v > hi then
+					return hi
+				end
+				return v
+			end
+
+			local function pushCapped(list, value, cap)
+				list[#list + 1] = value
+				while #list > cap do
+					table.remove(list, 1)
+				end
+			end
+
+			local function resampleSeries(src, n)
+				local out = {}
+				local len = #src
+				if len == 0 then
+					for i = 1, n do
+						out[i] = 0
+					end
+					return out
+				end
+				if len == 1 then
+					for i = 1, n do
+						out[i] = src[1]
+					end
+					return out
+				end
+				for i = 1, n do
+					local t = (i - 1) / (n - 1) * (len - 1)
+					local i0 = math.floor(t)
+					local frac = t - i0
+					local a = src[i0 + 1]
+					local b = src[math.min(len, i0 + 2)]
+					out[i] = a + (b - a) * frac
+				end
+				return out
+			end
+
+			local function seriesStats(src)
+				if #src == 0 then
+					return 0, 0, 0
+				end
+				local mn, mx, sum = math.huge, -math.huge, 0
+				for _, v in ipairs(src) do
+					if v < mn then
+						mn = v
+					end
+					if v > mx then
+						mx = v
+					end
+					sum = sum + v
+				end
+				return mn, sum / #src, mx
+			end
+
+			local function formatClock(totalSeconds)
+				local s = math.max(0, math.floor(tonumber(totalSeconds) or 0))
+				local h = math.floor(s / 3600) % 100
+				return string.format("%02d:%02d:%02d", h, math.floor(s / 60) % 60, s % 60)
+			end
+
+			local function formatRate(value)
+				local v = math.max(0, tonumber(value) or 0)
+				if v >= 1024 then
+					return string.format("%.2f", v / 1024), "MB/s"
+				end
+				return string.format("%.1f", v), "KB/s"
+			end
+
+			local function niceStep(v)
+				if v <= 1 then
+					return 1
+				end
+				local raw = (10 ^ math.floor(math.log10(v))) / 5
+				return math.max(1, math.floor(raw + 0.5))
+			end
+
+			local function niceMax(v)
+				local n = tonumber(v) or 0
+				if n < 1 then
+					n = 1
+				end
+				local step = niceStep(n)
+				return math.max(step, math.ceil(n / step) * step)
+			end
+
+			local function pickRegionForCountry(country)
+				local cc = string.upper(tostring(country or ""))
+				if ASIA_CC[cc] then
+					return 3
+				end
+				if AMERICAS_CC[cc] then
+					return 2
+				end
+				return 1
+			end
+
+			local function textMatches(text, query)
+				if query == nil or query == "" then
+					return true
+				end
+				return string.find(string.lower(tostring(text or "")), string.lower(query), 1, true) ~= nil
+			end
+
+			local function mapPoint(lon, lat, w, h)
+				local x = (tonumber(lon) - (-170)) / 360 * w
+				local y = (78 - tonumber(lat)) / 136 * h
+				return x, y
+			end
+
+			local function formatAxisLabel(seconds)
+				local s = math.floor((tonumber(seconds) or 0) + 0.5)
+				if s <= 0 then
+					return "Now"
+				end
+				if s % 60 == 0 then
+					return "-" .. tostring(math.floor(s / 60)) .. "m"
+				end
+				if s < 60 then
+					return "-" .. tostring(s) .. "s"
+				end
+				local m = math.floor(s / 60)
+				local r = s % 60
+				return "-" .. tostring(m) .. "m" .. tostring(r) .. "s"
+			end
+
+			-- Suavizacao: approach exponencial (independente de fps) e curvas de easing.
+			local function approach(cur, target, dt, speed)
+				cur = tonumber(cur) or 0
+				target = tonumber(target) or 0
+				dt = tonumber(dt) or 0
+				speed = tonumber(speed) or 1
+				if dt <= 0 or speed <= 0 then
+					return cur
+				end
+				local k = 1 - math.exp(-dt * speed)
+				return cur + (target - cur) * k
+			end
+
+			local function easeOutCubic(p)
+				p = clamp(p, 0, 1)
+				local q = 1 - p
+				return 1 - q * q * q
+			end
+
+			local function easeOutQuint(p)
+				p = clamp(p, 0, 1)
+				local q = 1 - p
+				return 1 - q * q * q * q * q
+			end
+
+			local function easeInOutCubic(p)
+				p = clamp(p, 0, 1)
+				if p < 0.5 then
+					return 4 * p * p * p
+				end
+				local q = -2 * p + 2
+				return 1 - q * q * q / 2
+			end
+
+			-- Copia as ultimas `cap` amostras de um historico 1 Hz, preenchendo o inicio com a primeira.
+			local function padHistory(hist, cap)
+				local out = {}
+				local n = hist and #hist or 0
+				local startIdx = math.max(1, n - cap + 1)
+				local count = n - startIdx + 1
+				if count < 0 then
+					count = 0
+				end
+				local first = count > 0 and hist[startIdx] or 0
+				for i = 1, cap - count do
+					out[i] = first
+				end
+				for i = 1, count do
+					out[cap - count + i] = hist[startIdx + i - 1]
+				end
+				return out
+			end
+			-- <<< PURE_END
+
+			local function applyAutoLocalize(inst)
+				-- Sem isso o Roblox traduz "Search"/"Open"/"Settings" em clientes pt-BR e desalinha o rotulo do video.
+				pcall(function()
+					inst.AutoLocalize = false
+				end)
+			end
+
+			local function new(className, props, parent)
+				local inst = Instance.new(className)
+				if props then
+					for k, v in pairs(props) do
+						if k ~= "Parent" then
+							inst[k] = v
+						end
+					end
+				end
+				if className == "TextLabel" or className == "TextButton" or className == "TextBox" then
+					applyAutoLocalize(inst)
+				end
+				inst.Parent = parent or (props and props.Parent)
+				return inst
+			end
+
+			local function corner(parent, radius)
+				local c = Instance.new("UICorner")
+				if type(radius) == "number" then
+					c.CornerRadius = UDim.new(0, radius)
+				else
+					c.CornerRadius = radius
+				end
+				c.Parent = parent
+				return c
+			end
+
+			local function stroke(parent, color, thickness, transparency)
+				local s = Instance.new("UIStroke")
+				s.Color = color or C.border
+				s.Thickness = thickness or 1
+				s.Transparency = transparency or 0
+				s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+				s.Parent = parent
+				return s
+			end
+
+			local function padding(parent, left, right, top, bottom)
+				local p = Instance.new("UIPadding")
+				p.PaddingLeft = UDim.new(0, left or 0)
+				p.PaddingRight = UDim.new(0, right or 0)
+				p.PaddingTop = UDim.new(0, top or 0)
+				p.PaddingBottom = UDim.new(0, bottom or 0)
+				p.Parent = parent
+				return p
+			end
+
+			local function hline(parent, x, y, w, color, transparency, z)
+				return new("Frame", {
+					Name = "HLine",
+					BackgroundColor3 = color or C.line,
+					BackgroundTransparency = transparency or 0,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(w, 1),
+					Position = UDim2.fromOffset(x, y),
+					ZIndex = z or 3,
+				}, parent)
+			end
+
+			local function vline(parent, x, y, h, color, transparency, z)
+				return new("Frame", {
+					Name = "VLine",
+					BackgroundColor3 = color or C.line,
+					BackgroundTransparency = transparency or 0,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(1, h),
+					Position = UDim2.fromOffset(x, y),
+					ZIndex = z or 3,
+				}, parent)
+			end
+
+			local function makeText(parent, name, text, x, y, w, h, opts)
+				opts = opts or {}
+				local lbl = Instance.new("TextLabel")
+				lbl.Name = name
+				lbl.AutoLocalize = false
+				lbl.BackgroundTransparency = 1
+				lbl.BorderSizePixel = 0
+				lbl.FontFace = opts.mono and MONO or (opts.bold and GOTHAM_BOLD or GOTHAM)
+				lbl.TextSize = opts.size or 13
+				lbl.TextColor3 = opts.color or C.text
+				lbl.TextTransparency = opts.transparency or 0
+				lbl.Text = text or ""
+				lbl.RichText = opts.rich == true
+				lbl.TextWrapped = opts.wrap == true
+				lbl.TextXAlignment = opts.xalign or Enum.TextXAlignment.Left
+				lbl.TextYAlignment = opts.yalign or Enum.TextYAlignment.Center
+				lbl.Size = UDim2.fromOffset(w, h)
+				lbl.Position = UDim2.fromOffset(x, y)
+				lbl.AnchorPoint = opts.anchor or Vector2.zero
+				lbl.ZIndex = opts.z or 2
+				lbl.Visible = opts.visible ~= false
+				lbl.Parent = parent
+				return lbl
+			end
+
+			local logoIconCache = nil
+			local function resolveIcon(name)
+				if name == "__logo" then
+					if logoIconCache == nil then
+						local ok, ic = pcall(function()
+							return uiLib:GetCustomIcon(RESONANCE_LOGO_ICON)
+						end)
+						if ok and ic then
+							logoIconCache = ic
+						else
+							logoIconCache = false
+						end
+					end
+					if logoIconCache then
+						return logoIconCache
+					end
+					return { Url = RESONANCE_LOGO_ICON, ImageRectOffset = Vector2.zero, ImageRectSize = Vector2.zero }
+				end
+				local ok, ic = pcall(function()
+					return uiLib:GetCustomIcon(name)
+				end)
+				if ok and ic then
+					return ic
+				end
+				return nil
+			end
+
+			local function icon(parent, name, px, x, y, color, opts)
+				opts = opts or {}
+				local img = Instance.new("ImageLabel")
+				img.Name = opts.name or ("Ic_" .. tostring(name))
+				img.BackgroundTransparency = 1
+				img.BorderSizePixel = 0
+				img.Size = UDim2.fromOffset(px, px)
+				img.Position = opts.pos or UDim2.fromOffset(x, y)
+				img.AnchorPoint = opts.anchor or Vector2.zero
+				img.ImageColor3 = color or C.text
+				img.ImageTransparency = opts.transparency or 0
+				img.ScaleType = Enum.ScaleType.Fit
+				img.ZIndex = opts.z or 2
+				img.Visible = opts.visible ~= false
+				local ic = resolveIcon(name)
+				if ic then
+					pcall(function()
+						uiLib:ApplyLucideIcon(img, ic)
+					end)
+				end
+				img.Parent = parent
+				return img
+			end
+
+			local function applyIcon(img, name)
+				if not img then
+					return
+				end
+				local ic = resolveIcon(name)
+				if ic then
+					pcall(function()
+						uiLib:ApplyLucideIcon(img, ic)
+					end)
+				end
+			end
+
+			local function makeButton(parent, name, x, y, w, h, opts)
+				opts = opts or {}
+				local btn = Instance.new("TextButton")
+				btn.Name = name
+				btn.AutoButtonColor = false
+				btn.AutoLocalize = false
+				btn.Text = ""
+				btn.BackgroundColor3 = opts.bg or C.card
+				btn.BackgroundTransparency = opts.bgTransparency or 0
+				btn.BorderSizePixel = 0
+				btn.Size = UDim2.fromOffset(w, h)
+				btn.Position = UDim2.fromOffset(x, y)
+				btn.AnchorPoint = opts.anchor or Vector2.zero
+				btn.ZIndex = opts.z or 3
+				btn.Visible = opts.visible ~= false
+				btn.Active = true
+				if opts.radius then
+					corner(btn, opts.radius)
+				end
+				if opts.stroke then
+					stroke(btn, opts.stroke, opts.strokeWidth or 1, opts.strokeTransparency or 0)
+				end
+				btn.Parent = parent
+				return btn
+			end
+
+			local function bindHover(btn, normal, hovered, strokeNormal, strokeHovered)
+				local st = btn:FindFirstChildOfClass("UIStroke")
+				btn.MouseEnter:Connect(function()
+					btn.BackgroundColor3 = hovered
+					if st and strokeHovered then
+						st.Color = strokeHovered
+					end
+				end)
+				btn.MouseLeave:Connect(function()
+					btn.BackgroundColor3 = normal
+					if st and strokeNormal then
+						st.Color = strokeNormal
+					end
+				end)
+			end
+
+			local S = {
+				unloaded = false,
+				startedAt = os.time(),
+				mode = "v2",
+				animClock = 0,
+				plotAccum = 0,
+				fps = 0,
+				fpsFast = {},
+				fpsSlow = {},
+				fpsFrames = 0,
+				fpsAccum = 0,
+				slowFrames = 0,
+				slowAccum = 0,
+				fpsWindow = 30,
+				fpsDisp = nil,
+				fpsNorm = nil,
+				fpsNormFrom = nil,
+				fpsNormTo = nil,
+				fpsDispTop = 1,
+				fpsFrom = nil,
+				fpsTo = nil,
+				fpsTopFrom = 1,
+				fpsTopTo = 1,
+				fpsAnimStart = -1,
+				fpsAnimDur = 0.3,
+				fpsAnimOn = false,
+				fpsShown = 0,
+				fpsShownInt = -1,
+				fpsStatsStr = "",
+				ping = 0,
+				downNow = 0,
+				upNow = 0,
+				downHist = {},
+				upHist = {},
+				downDisp = nil,
+				upDisp = nil,
+				downNorm = nil,
+				upNorm = nil,
+				downNormFrom = nil,
+				downNormTo = nil,
+				upNormFrom = nil,
+				upNormTo = nil,
+				downFrom = nil,
+				upFrom = nil,
+				downTo = nil,
+				upTo = nil,
+				downDispTop = 1,
+				upDispTop = 1,
+				downTopFrom = 1,
+				downTopTo = 1,
+				upTopFrom = 1,
+				upTopTo = 1,
+				netAnimStart = -1,
+				netAnimDur = 1.0,
+				netAnimOn = false,
+				netDispDown = 0,
+				netDispUp = 0,
+				netDownShown = "",
+				netUpShown = "",
+				netDrawDirty = true,
+				netDrawUpDirty = true,
+				drawerAnim = 0,
+				drawerPageAnim = 0,
+				pageAnim = 1,
+				dashAnim = 1,
+				menuPos = {},
+				menuHeight = 0,
+				menuScrollName = nil,
+				focusId = nil,
+				railHover = nil,
+				drawerHover = false,
+				drawerCloseAt = nil,
+				drawerPinned = false,
+				drawerSearchFocused = false,
+				headerSearchFocused = false,
+				protTickShown = 0,
+				protBtnActive = nil,
+				playerCount = 0,
+				maxPlayers = 0,
+				health = 0,
+				maxHealth = 100,
+				regionIndex = 1,
+				regionAuto = true,
+				query = "",
+				expanded = { antis = false, server = false, gamevisuals = false, toycontrol = false },
+				showDashboard = true,
+				pageKey = nil,
+				pageAnchor = nil,
+				anchorToken = 0,
+				menuSelectedId = nil,
+				drawerP = 0,
+				drawerFrom = 0,
+				drawerTo = 0,
+				drawerStart = 0,
+				drawerDur = 0,
+				drawerBusy = false,
+				drawerScrollPending = nil,
+				menuScrollY = 0,
+				flyoutOpen = false,
+				flyoutRail = nil,
+				flyoutP = 0,
+				flyoutFrom = 0,
+				flyoutTo = 0,
+				flyoutStart = 0,
+				flyoutDur = 0,
+				flyoutBusy = false,
+				flyoutClosing = false,
+				flyoutY = 8,
+				flyoutW = 180,
+				flyoutH = 0,
+				flyoutHFrom = 0,
+				flyoutHTo = 0,
+				flyoutCloseAt = nil,
+				flyoutHover = false,
+				railHot = nil,
+				netDownShown = "",
+				netUpShown = "",
+				downFooterStr = "",
+				upFooterStr = "",
+				v1Tab = nil,
+				floatVisible = false,
+				fpsConn = nil,
+				loopConn = nil,
+				viewportConn = nil,
+				visibleConn = nil,
+				lastPingAt = -1e9,
+				lastSlowUiAt = -1e9,
+				lastNetAt = -1e9,
+				lastSessionAt = -1e9,
+				lastToggleAt = -1e9,
+				lastPlayersAt = -1e9,
+				lastAvatarAt = -1e9,
+				lastHealthAt = -1e9,
+				avatarUrl = "",
+				avatarTried = false,
+				avatarBusy = false,
+				lastCubeDraw = 0,
+				cubeAngle = 0,
+				pageHost = nil,
+				root = nil,
+				stage = nil,
+				stageScale = nil,
+				dashboard = nil,
+				pageSnapshot = nil,
+				v1Snapshot = nil,
+				v1Float = nil,
+				fpsCard = nil,
+				sessionCard = nil,
+				regionsCard = nil,
+				protectionCard = nil,
+				downloadCard = nil,
+				uploadCard = nil,
+				quickCard = nil,
+				railItems = {},
+				railActive = nil,
+				drawer = nil,
+				drawerOpen = false,
+				drawerRows = {},
+				flyout = nil,
+				flyoutRows = {},
+				headerTitle = nil,
+				headerSub = nil,
+				headerSearch = nil,
+				searchBox = nil,
+				searchClear = nil,
+				scroll = nil,
+				scrollHeight = 0,
+			}
+
+			-- Micro-tweens para hover/estado (step em onRenderStep, sem depender de TweenService).
+			local activeTweens = {}
+			local function readColorPart(v)
+				if v == nil then
+					return nil
+				end
+				local ok, r = pcall(function()
+					return v.R
+				end)
+				if not ok or type(r) ~= "number" then
+					return nil
+				end
+				local okG, g = pcall(function()
+					return v.G
+				end)
+				local okB, b = pcall(function()
+					return v.B
+				end)
+				if not okG or not okB or type(g) ~= "number" or type(b) ~= "number" then
+					return nil
+				end
+				return { R = r, G = g, B = b }
+			end
+			local function easeName(name, p)
+				if name == "linear" then
+					return clamp(p, 0, 1)
+				end
+				if name == "outQuint" then
+					return easeOutQuint(p)
+				end
+				if name == "inOutCubic" then
+					return easeInOutCubic(p)
+				end
+				return easeOutCubic(p)
+			end
+			local function tweenProp(obj, prop, target, dur, ease, onDone)
+				if not obj then
+					return
+				end
+				for i = #activeTweens, 1, -1 do
+					local tw = activeTweens[i]
+					if tw.obj == obj and tw.prop == prop then
+						table.remove(activeTweens, i)
+					end
+				end
+				local okRead, from = pcall(function()
+					return obj[prop]
+				end)
+				if not okRead then
+					return
+				end
+				local kind = "step"
+				if type(from) == "number" and type(target) == "number" then
+					kind = "number"
+				else
+					local fc = readColorPart(from)
+					local tc = readColorPart(target)
+					if fc and tc then
+						kind = "color"
+						from = fc
+						target = tc
+					end
+				end
+				activeTweens[#activeTweens + 1] = {
+					obj = obj,
+					prop = prop,
+					from = from,
+					to = target,
+					t0 = S.animClock,
+					dur = math.max(0.01, tonumber(dur) or 0.15),
+					ease = ease or "outCubic",
+					kind = kind,
+					onDone = onDone,
+				}
+			end
+			local function stepTweens()
+				for i = #activeTweens, 1, -1 do
+					local tw = activeTweens[i]
+					local p = clamp((S.animClock - tw.t0) / tw.dur, 0, 1)
+					local e = easeName(tw.ease, p)
+					local val
+					if tw.kind == "number" then
+						val = tw.from + (tw.to - tw.from) * e
+					elseif tw.kind == "color" then
+						local r = tw.from.R + (tw.to.R - tw.from.R) * e
+						local g = tw.from.G + (tw.to.G - tw.from.G) * e
+						local b = tw.from.B + (tw.to.B - tw.from.B) * e
+						-- Color3.R e 0..1 no Roblox live; o mock usa 0..255 via fromRGB.
+						local unit = r <= 1 and g <= 1 and b <= 1
+						local okNew, col = false, nil
+						if unit then
+							okNew, col = pcall(function()
+								return Color3.new(r, g, b)
+							end)
+						end
+						if okNew and col then
+							val = col
+						else
+							val = Color3.fromRGB(r, g, b)
+						end
+					else
+						val = (p >= 0.5) and tw.to or tw.from
+					end
+					pcall(function()
+						tw.obj[tw.prop] = val
+					end)
+					if p >= 1 then
+						table.remove(activeTweens, i)
+						if tw.onDone then
+							pcall(tw.onDone)
+						end
+					end
+				end
+			end
+			local function softHover(btn, o)
+				o = o or {}
+				local dur = o.dur or 0.15
+				local ease = o.ease or "outCubic"
+				local function apply(toHover)
+					if o.bgT1 ~= nil then
+						tweenProp(btn, "BackgroundTransparency", toHover and o.bgT1 or o.bgT0, dur, ease)
+					end
+					if o.bg1 ~= nil then
+						tweenProp(btn, "BackgroundColor3", toHover and o.bg1 or o.bg0, dur, ease)
+					end
+					if o.stroke then
+						if o.strokeT1 ~= nil then
+							tweenProp(o.stroke, "Transparency", toHover and o.strokeT1 or o.strokeT0, dur, ease)
+						end
+						if o.stroke1 ~= nil then
+							tweenProp(o.stroke, "Color", toHover and o.stroke1 or o.stroke0, dur, ease)
+						end
+					end
+					if o.lbl and o.lbl1 ~= nil then
+						tweenProp(o.lbl, "TextColor3", toHover and o.lbl1 or o.lbl0, dur, ease)
+					end
+					if o.icon and o.icon1 ~= nil then
+						tweenProp(o.icon, "ImageColor3", toHover and o.icon1 or o.icon0, dur, ease)
+					end
+				end
+				btn.MouseEnter:Connect(function()
+					apply(true)
+				end)
+				btn.MouseLeave:Connect(function()
+					apply(false)
+				end)
+			end
+			local refreshRunState
+			local renderFpsPlot, renderUploadPlot, renderCube
+			local updateSessionTick, updateNetUi, updateProtectionUi, updateRegionsUi, updateFpsView
+			local setRailActive, setDrawer, applyQuery
+			local openDrawer, closeDrawer, drawerRailEnter, drawerRailLeave, drawerSearchToggle, scheduleDrawerClose
+			local openFlyout, closeFlyout
+			local applyTabAnchor, resetTabScroll
+			local showDashboard, openPage, leavePage, activateV1, activateV2
+
+			local root = new("Frame", {
+				Name = "RLV2Root",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromScale(1, 1),
+				Position = UDim2.fromOffset(0, 0),
+				ClipsDescendants = false,
+				Active = true,
+				Visible = false,
+				ZIndex = 5000,
+			}, mainHost or mainFrame)
+			S.root = root
+
+			local stage = new("Frame", {
+				Name = "Stage",
+				BackgroundColor3 = C.page,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(960, 894),
+				Position = UDim2.fromScale(0.5, 0.5),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				ClipsDescendants = true,
+				ZIndex = 1,
+			}, root)
+			corner(stage, 6)
+			stroke(stage, C.border, 1, 0.25)
+			local stageScale = new("UIScale", { Scale = 1 }, stage)
+			S.stage = stage
+			S.stageScale = stageScale
+
+			-- ===== rail =====
+			local rail = new("Frame", {
+				Name = "Rail",
+				BackgroundColor3 = C.rail,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(61, 894),
+				Position = UDim2.fromOffset(0, 0),
+				ZIndex = 4,
+			}, stage)
+			vline(stage, 61, 0, 894, C.line, 0, 5)
+			corner(rail, 6)
+			rail.ClipsDescendants = true
+
+			icon(rail, "__logo", 28, 16, 15, C.text, { z = 5 })
+
+			local avatarSinks = {}
+			local function registerAvatarSink(fn)
+				avatarSinks[#avatarSinks + 1] = fn
+			end
+			local function buildInitials()
+				local dn = "Player"
+				pcall(function()
+					dn = tostring(localPlayer.DisplayName or localPlayer.Name or "Player")
+				end)
+				dn = dn:gsub("[^%w]", "")
+				if dn == "" then
+					dn = "RL"
+				end
+				return string.upper(string.sub(dn, 1, 2))
+			end
+			local initials = buildInitials()
+			local function applyAvatarAll(url)
+				for _, fn in ipairs(avatarSinks) do
+					pcall(fn, url, initials)
+				end
+			end
+
+			local railAvatar = new("Frame", {
+				Name = "RailAvatar",
+				BackgroundColor3 = C.hover,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(38, 38),
+				Position = UDim2.fromOffset(11.5, 813),
+				ClipsDescendants = true,
+				ZIndex = 5,
+			}, rail)
+			corner(railAvatar, 6)
+			stroke(railAvatar, C.borderMid, 1, 0.2)
+			local railAvatarTxt = makeText(railAvatar, "Initials", initials, 0, 0, 38, 38, { size = 11, bold = true, xalign = Enum.TextXAlignment.Center, z = 6, color = C.sub })
+			local railAvatarImg = new("ImageLabel", {
+				Name = "Thumb",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromScale(1, 1),
+				Image = "",
+				ScaleType = Enum.ScaleType.Crop,
+				Visible = false,
+				ZIndex = 6,
+			}, railAvatar)
+			registerAvatarSink(function(url, ini)
+				railAvatarTxt.Text = ini
+				if url and url ~= "" then
+					railAvatarImg.Image = url
+					railAvatarImg.Visible = true
+					railAvatarTxt.Visible = false
+				else
+					railAvatarImg.Visible = false
+					railAvatarTxt.Visible = true
+				end
+			end)
+
+			local brandFooter = makeText(rail, "BrandFooter", "RESONANCELAB", 3, 868, 55, 14, { size = 7, bold = true, xalign = Enum.TextXAlignment.Center, color = C.sub, z = 5 })
+			brandFooter.TextWrapped = false
+			brandFooter.TextScaled = true
+
+			local function addRailItem(def)
+				local cx = 30.5
+				local box = 42
+				local btn = makeButton(rail, "Rail_" .. def.id, cx - box / 2, def.y - box / 2, box, box, {
+					bg = C.hover,
+					bgTransparency = 1,
+					radius = 8,
+					z = 6,
+				})
+				local st = stroke(btn, C.white, 1, 1)
+				local ic = icon(btn, def.icon, 20, 0, 0, C.sub, {
+					pos = UDim2.fromScale(0.5, 0.5),
+					anchor = Vector2.new(0.5, 0.5),
+					z = 7,
+				})
+				local item = { btn = btn, icon = ic, stroke = st, def = def, active = false }
+				btn.MouseEnter:Connect(function()
+					if not item.active then
+						tweenProp(btn, "BackgroundTransparency", 0.45, 0.14, "outCubic")
+						tweenProp(btn, "BackgroundColor3", C.hover, 0.14, "outCubic")
+						tweenProp(ic, "ImageColor3", C.text, 0.14, "outCubic")
+					end
+					if drawerRailEnter then
+						drawerRailEnter(def.id)
+					end
+				end)
+				btn.MouseLeave:Connect(function()
+					if not item.active then
+						tweenProp(btn, "BackgroundTransparency", 1, 0.18, "outCubic")
+						tweenProp(ic, "ImageColor3", C.sub, 0.18, "outCubic")
+					end
+					if drawerRailLeave then
+						drawerRailLeave(def.id)
+					end
+				end)
+				btn.MouseButton1Click:Connect(function()
+					if def.onClick then
+						def.onClick()
+					end
+				end)
+				S.railItems[def.id] = item
+				return item
+			end
+
+			setRailActive = function(id)
+				if S.railActive == id then
+					return
+				end
+				S.railActive = id
+				for key, item in pairs(S.railItems) do
+					local on = (key == id)
+					item.active = on
+					tweenProp(item.btn, "BackgroundTransparency", on and 0.1 or 1, 0.18, "outCubic")
+					tweenProp(item.btn, "BackgroundColor3", C.hover, 0.18, "outCubic")
+					tweenProp(item.icon, "ImageColor3", on and C.text or C.sub, 0.18, "outCubic")
+					tweenProp(item.stroke, "Transparency", on and 0.72 or 1, 0.18, "outCubic")
+				end
+			end
+
+			-- Ordem e centros medidos no rail do frame de referencia (c_rail.png).
+			-- Cada icone leva para a aba real onde a funcao vive (e o hover abre o drawer na categoria).
+			local railDefs = {
+				{ id = "search", icon = "search", y = 96, onClick = function() if drawerSearchToggle then drawerSearchToggle() end end },
+				{ id = "home", icon = "house", y = 183, onClick = function() showDashboard() end },
+				{ id = "inv", icon = "shield", y = 243, onClick = function() openPage("Invincibility", "Antis") end },
+				{ id = "target", icon = "arrow-down-wide-narrow", y = 302, onClick = function() openPage("Target") end },
+				{ id = "config", icon = "sliders-vertical", y = 361, onClick = function() openPage("Settings", "Menu") end },
+				{ id = "server", icon = "layers-plus", y = 420, onClick = function() openPage("Home", "Server") end },
+				{ id = "grabs", icon = "hand-grab", y = 479, onClick = function() openPage("Combat", "Grabs") end },
+				{ id = "visuals", icon = "moon-star", y = 538, onClick = function() openPage("Visual") end },
+				{ id = "player", icon = "user-pen", y = 597, onClick = function() openPage("Player") end },
+				{ id = "anims", icon = "gauge", y = 656, onClick = function() openPage("Player", "Animations") end },
+				{ id = "toy", icon = "brain-circuit", y = 714, onClick = function() openPage("Toys") end },
+				{ id = "esp", icon = "chart-bar", y = 772, onClick = function() openPage("Visual", "ESP") end },
+			}
+			for _, def in ipairs(railDefs) do
+				addRailItem(def)
+			end
+
+			-- ===== header =====
+			local header = new("Frame", {
+				Name = "Header",
+				BackgroundColor3 = C.header,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(898, 65),
+				Position = UDim2.fromOffset(62, 0),
+				ZIndex = 6,
+			}, stage)
+			hline(header, 0, 64, 898, C.line, 0, 7)
+
+			S.headerTitle = makeText(header, "Title", "Home", 10, 8, 420, 24, { size = 16, bold = true, z = 8 })
+			S.headerSub = makeText(header, "Sub", "Welcome To resonancelab", 10, 31, 420, 18, { size = 11, color = C.sub, z = 8 })
+
+			local searchWrap = new("Frame", {
+				Name = "SearchWrap",
+				BackgroundColor3 = C.input,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(276, 40),
+				Position = UDim2.fromOffset(605, 9),
+				ZIndex = 7,
+			}, header)
+			corner(searchWrap, 6)
+			stroke(searchWrap, C.border, 1, 0)
+			icon(searchWrap, "search", 15, 12, 12.5, C.dim, { z = 8 })
+			local headerSearch = new("TextBox", {
+				Name = "SearchInput",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(214, 40),
+				Position = UDim2.fromOffset(34, 0),
+				FontFace = GOTHAM,
+				TextSize = 12,
+				TextColor3 = C.text,
+				PlaceholderText = "Search",
+				PlaceholderColor3 = C.dim,
+				Text = "",
+				ClearTextOnFocus = false,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Center,
+				ZIndex = 8,
+			}, searchWrap)
+			headerSearch.Focused:Connect(function()
+				searchWrap:FindFirstChildOfClass("UIStroke").Color = C.borderMid
+			end)
+			headerSearch.FocusLost:Connect(function()
+				searchWrap:FindFirstChildOfClass("UIStroke").Color = C.border
+			end)
+			headerSearch:GetPropertyChangedSignal("Text"):Connect(function()
+				if S.syncingSearch then
+					return
+				end
+				S.syncingSearch = true
+				applyQuery(headerSearch.Text)
+				S.syncingSearch = false
+			end)
+			S.headerSearch = headerSearch
+
+			-- ===== dashboard + page host =====
+			local dashboard = new("Frame", {
+				Name = "Dashboard",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(960, 894),
+				Position = UDim2.fromOffset(0, 0),
+				ZIndex = 2,
+			}, stage)
+			S.dashboard = dashboard
+
+			local pageHost = new("Frame", {
+				Name = "PageHost",
+				BackgroundColor3 = C.page,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(898, 798),
+				Position = UDim2.fromOffset(62, 65),
+				ClipsDescendants = true,
+				Visible = false,
+				ZIndex = 3,
+			}, stage)
+			padding(pageHost, 6, 6, 4, 4)
+			S.pageHost = pageHost
+
+			-- ===== footer =====
+			hline(stage, 62, 868, 898, C.line, 0, 7)
+			local footer = new("Frame", {
+				Name = "Footer",
+				BackgroundColor3 = C.footer,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(898, 25),
+				Position = UDim2.fromOffset(62, 869),
+				ZIndex = 5,
+			}, stage)
+			makeText(footer, "Ver", "v" .. RLV2_VERSION, 780, 0, 60, 25, { mono = true, size = 10, color = C.sub, xalign = Enum.TextXAlignment.Right, z = 8 })
+			local classicBtn = makeButton(footer, "ClassicBtn", 668, 3, 96, 19, { bg = C.card, radius = 3, stroke = C.line, z = 7 })
+			bindHover(classicBtn, C.card, C.hover, C.line, C.borderMid)
+			makeText(classicBtn, "Txt", "Classic UI", 0, 0, 96, 19, { size = 10, color = C.sub, xalign = Enum.TextXAlignment.Center, z = 8 })
+			classicBtn.MouseButton1Click:Connect(function()
+				activateV1()
+			end)
+
+			-- botao flutuante exibido somente no modo 1.0 para voltar ao 2.0
+			local v1Float = makeButton(mainFrame, "RLV2FloatButton", 0, 0, 70, 18, {
+				bg = Color3.fromRGB(18, 18, 20),
+				stroke = Color3.fromRGB(45, 48, 54),
+				radius = 3,
+				z = 5000,
+				visible = false,
+			})
+			v1Float.Position = UDim2.new(1, -78, 1, -22)
+			v1Float.AnchorPoint = Vector2.zero
+			makeText(v1Float, "Txt", "2.0 UI", 0, 0, 70, 18, { size = 10, color = C.text, xalign = Enum.TextXAlignment.Center, z = 5001 })
+			v1Float.MouseButton1Click:Connect(function()
+				activateV2()
+			end)
+			S.v1Float = v1Float
+
+			local function updateScale()
+				if S.mode ~= "v2" then
+					return
+				end
+				local vp = Vector2.new(1920, 1080)
+				pcall(function()
+					if camera and camera.ViewportSize then
+						vp = camera.ViewportSize
+					end
+				end)
+				local margin = math.min(vp.X, vp.Y) < 600 and 16 or 80
+				local s = math.min((vp.X - margin) / 960, (vp.Y - margin) / 894)
+				stageScale.Scale = clamp(s, 0.3, 1)
+			end
+			S.updateScale = updateScale
+
+			local PAGE_TITLES = {
+				Home = "Home",
+				Player = "Player",
+				Combat = "Combat",
+				Invincibility = "Invincibility",
+				Target = "Target",
+				Blobman = "Blobman",
+				Toys = "Toys",
+				Visual = "Visual",
+				Shaders = "Shaders",
+				AutoClicker = "Auto-Click",
+				Keybinds = "Keybinds",
+				Misc = "Misc",
+				Lists = "Lists",
+				Blacklist = "Blacklist",
+				Settings = "Settings",
+			}
+			local PAGE_SUBTITLES = {
+				Home = "Overview, license and updates",
+				Player = "Things you can apply to yourself",
+				Combat = "Grab/Line/Auras stuff",
+				Invincibility = "Defense",
+				Target = "Single/multiple target actions",
+				Blobman = "Single/multiple Blobman target actions",
+				Toys = "Actions you can do with Toys",
+				Visual = "Stuff only you can see",
+				Shaders = "Shaders, lighting and graphics effects",
+				AutoClicker = "Make figures out of players",
+				Keybinds = "Keybinds you can press for specific action",
+				Misc = "Other things",
+				Lists = "Miscellaneous useful dropdowns",
+				Blacklist = "Blacklist names and get notified when they join",
+				Settings = "GUI Settings",
+			}
+
+			resetTabScroll = function(tab)
+				if not tab or not tab.Sides then
+					return
+				end
+				for _, side in ipairs(tab.Sides) do
+					pcall(function()
+						side.CanvasPosition = Vector2.new(0, 0)
+					end)
+				end
+			end
+
+			-- Resolve o groupbox/tabbox real da tab v1 pelo nome (Groupboxes/Tabboxes[key])
+			-- e devolve o BoxHolder, que e filho direto da coluna (TabLeft/TabRight).
+			local function findAnchorBox(tab, anchor)
+				local key = tostring(anchor or "")
+				if key == "" then
+					return nil
+				end
+				local lower = string.lower(key)
+				local function lookup(map)
+					if type(map) ~= "table" then
+						return nil
+					end
+					local direct = map[key]
+					if direct then
+						return direct
+					end
+					for name, obj in pairs(map) do
+						if type(name) == "string" and string.lower(name) == lower then
+							return obj
+						end
+					end
+					return nil
+				end
+				local obj = lookup(tab.Groupboxes) or lookup(tab.Tabboxes)
+				if obj then
+					return obj.BoxHolder or (obj.Holder and obj.Holder.Parent) or obj.Holder
+				end
+				-- fallback por titulo visivel dentro dos BoxHolders das colunas
+				if tab.Sides then
+					for _, side in ipairs(tab.Sides) do
+						local ok, kids = pcall(function()
+							return side:GetChildren()
+						end)
+						if ok and kids then
+							for _, child in ipairs(kids) do
+								if child:IsA("Frame") then
+									local okD, desc = pcall(function()
+										return child:GetDescendants()
+									end)
+									if okD and desc then
+										for _, d in ipairs(desc) do
+											if d:IsA("TextLabel") and type(d.Text) == "string" and string.lower(d.Text) == lower then
+												return child
+											end
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+				return nil
+			end
+
+			applyTabAnchor = function(tab, anchor)
+				if not tab or not anchor or not tab.Sides then
+					return false
+				end
+				local hit = false
+				pcall(function()
+					local box = findAnchorBox(tab, anchor)
+					if not box then
+						return
+					end
+					local side = box.Parent
+					if not side then
+						return
+					end
+					local valid = false
+					for _, s in ipairs(tab.Sides) do
+						if s == side then
+							valid = true
+						else
+							s.CanvasPosition = Vector2.new(0, 0)
+						end
+					end
+					if not valid then
+						return
+					end
+					local cur = tonumber(side.CanvasPosition.Y) or 0
+					local y = box.AbsolutePosition.Y - side.AbsolutePosition.Y + cur
+					if y ~= y or y < -2 then
+						return
+					end
+					local targetY = math.max(0, y - 6)
+					local okL, layout = pcall(function()
+						return side:FindFirstChildOfClass("UIListLayout")
+					end)
+					if okL and layout and layout.AbsoluteContentSize then
+						local contentH = tonumber(layout.AbsoluteContentSize.Y) or 0
+						local viewH = tonumber(side.AbsoluteSize.Y) or 0
+						if contentH > 0 and viewH > 0 then
+							targetY = math.min(targetY, math.max(0, contentH + 4 - viewH))
+						end
+					end
+					side.CanvasPosition = Vector2.new(0, targetY)
+					hit = true
+				end)
+				return hit
+			end
+
+			-- A tab v1 reposiciona os groupboxes nos primeiros frames apos Show/RefreshSides;
+			-- reaplica o scroll algumas vezes enquanto a mesma ancora continua ativa.
+			local function scheduleAnchor(tab, key, anchor, token)
+				for _, delay in ipairs({ 0.03, 0.12, 0.30 }) do
+					pcall(function()
+						task.spawn(function()
+							task.wait(delay)
+							if S.unloaded then
+								return
+							end
+							if S.pageKey == key and S.pageAnchor == anchor and S.anchorToken == token then
+								applyTabAnchor(tab, anchor)
+							end
+						end)
+					end)
+				end
+			end
+
+			leavePage = function()
+				if not S.pageKey then
+					return
+				end
+				local key = S.pageKey
+				local tab = tabPages[key]
+				local snap = S.pageSnapshot
+				S.pageKey = nil
+				S.pageAnchor = nil
+				S.pageSnapshot = nil
+				S.anchorToken = (S.anchorToken or 0) + 1
+				if tab and tab.Container then
+					pcall(function()
+						if uiLib.ActiveTab == tab and tab.Hide then
+							tab:Hide()
+						end
+					end)
+					if snap then
+						pcall(function()
+							tab.Container.Parent = snap.parent
+							tab.Container.Position = snap.position
+							tab.Container.Size = snap.size
+							tab.Container.ZIndex = snap.zindex
+							tab.Container.Visible = false
+						end)
+					end
+				end
+			end
+
+			openPage = function(key, anchor)
+				local tab = tabPages[key]
+				if not tab or not tab.Container then
+					return
+				end
+				if S.pageKey == key then
+					S.anchorToken = (S.anchorToken or 0) + 1
+					local token = S.anchorToken
+					pcall(function()
+						tab.Container.Visible = true
+					end)
+					S.pageAnchor = anchor
+					resetTabScroll(tab)
+					if anchor then
+						applyTabAnchor(tab, anchor)
+						scheduleAnchor(tab, key, anchor, token)
+					end
+					if closeDrawer then
+						closeDrawer(false)
+					end
+					if closeFlyout then
+						closeFlyout(true)
+					end
+					return
+				end
+				leavePage()
+				S.anchorToken = (S.anchorToken or 0) + 1
+				local token = S.anchorToken
+				S.showDashboard = false
+				S.pageKey = key
+				S.pageAnchor = anchor
+				S.pageAnim = 0
+				S.pageSnapshot = {
+					parent = tab.Container.Parent,
+					position = tab.Container.Position,
+					size = tab.Container.Size,
+					zindex = tab.Container.ZIndex,
+				}
+				tab.Container.Parent = pageHost
+				tab.Container.Position = UDim2.fromScale(0, 0)
+				tab.Container.Size = UDim2.fromScale(1, 1)
+				tab.Container.ZIndex = 2
+				tab.Container.Visible = true
+				pcall(function()
+					if uiLib.ActiveTab ~= tab then
+						tab:Show()
+					elseif tab.RefreshSides then
+						tab:RefreshSides()
+					end
+				end)
+				if tab.Container and not tab.Container.Visible then
+					tab.Container.Visible = true
+				end
+				resetTabScroll(tab)
+				if anchor then
+					applyTabAnchor(tab, anchor)
+					scheduleAnchor(tab, key, anchor, token)
+				end
+				dashboard.Visible = false
+				pageHost.Visible = true
+				pageHost.Position = UDim2.fromOffset(62, 76)
+				if S.headerTitle then
+					S.headerTitle.Text = PAGE_TITLES[key] or key
+				end
+				if S.headerSub then
+					S.headerSub.Text = PAGE_SUBTITLES[key] or ""
+				end
+				if setRailActive then
+					setRailActive(nil)
+				end
+				if closeDrawer then
+					closeDrawer(false)
+				end
+				if closeFlyout then
+					closeFlyout(true)
+				end
+				if refreshRunState then
+					refreshRunState()
+				end
+			end
+
+			showDashboard = function()
+				if S.pageKey then
+					leavePage()
+				end
+				S.showDashboard = true
+				S.pageAnchor = nil
+				S.anchorToken = (S.anchorToken or 0) + 1
+				S.dashAnim = 0
+				dashboard.Visible = true
+				dashboard.Position = UDim2.fromOffset(0, 6)
+				pageHost.Visible = false
+				if S.headerTitle then
+					S.headerTitle.Text = "Home"
+				end
+				if S.headerSub then
+					S.headerSub.Text = "Welcome To resonancelab"
+				end
+				if setRailActive then
+					setRailActive("home")
+				end
+				if closeDrawer then
+					closeDrawer(false)
+				end
+				if closeFlyout then
+					closeFlyout(true)
+				end
+				if renderFpsPlot then
+					renderFpsPlot(true)
+				end
+				if updateNetUi then
+					updateNetUi(true)
+				end
+				if refreshRunState then
+					refreshRunState()
+				end
+			end
+
+			local function restoreV1Visuals()
+				local snap = S.v1Snapshot
+				if not snap then
+					return
+				end
+				S.v1Snapshot = nil
+				if snap.bg ~= nil then
+					pcall(function()
+						mainFrame.BackgroundTransparency = snap.bg
+					end)
+				end
+				if snap.strokes then
+					for ch, enabled in pairs(snap.strokes) do
+						if typeof(ch) == "Instance" and ch.Parent then
+							pcall(function()
+								ch.Enabled = enabled
+							end)
+						end
+					end
+				end
+				if snap.children then
+					for ch, vis in pairs(snap.children) do
+						if typeof(ch) == "Instance" and ch.Parent then
+							pcall(function()
+								ch.Visible = vis
+							end)
+						end
+					end
+				end
+			end
+			S.restoreV1Visuals = restoreV1Visuals
+
+			activateV1 = function()
+				if S.mode == "v1" then
+					return
+				end
+				leavePage()
+				if closeDrawer then
+					closeDrawer(true)
+				end
+				if closeFlyout then
+					closeFlyout(true)
+				end
+				S.mode = "v1"
+				root.Visible = false
+				restoreV1Visuals()
+				if refreshRunState then
+					refreshRunState()
+				end
+				if S.v1Float then
+					S.v1Float.Visible = true
+				end
+				local tab = S.v1Tab or tabPages.Home
+				pcall(function()
+					if tab and tab.Show then
+						tab:Show()
+					end
+				end)
+				S.v1Tab = nil
+			end
+
+			activateV2 = function()
+				if S.mode == "v2" then
+					return
+				end
+				local snap = {
+					children = {},
+					strokes = {},
+					bg = mainFrame.BackgroundTransparency,
+				}
+				S.v1Snapshot = snap
+				local ok, err = pcall(function()
+					for _, ch in ipairs(mainFrame:GetChildren()) do
+						if ch ~= S.v1Float and ch ~= root then
+							if ch:IsA("GuiObject") then
+								snap.children[ch] = ch.Visible
+								ch.Visible = false
+							elseif ch:IsA("UIStroke") then
+								snap.strokes[ch] = ch.Enabled
+								ch.Enabled = false
+							end
+						end
+					end
+					S.mode = "v2"
+					S.v1Tab = uiLib.ActiveTab or tabPages.Home
+					mainFrame.BackgroundTransparency = 1
+					if S.v1Float then
+						S.v1Float.Visible = false
+					end
+					root.Visible = mainFrame.Visible == true
+					updateScale()
+					showDashboard()
+					refreshRunState()
+				end)
+				if not ok then
+					S.mode = "v1"
+					root.Visible = false
+					if S.v1Float then
+						S.v1Float.Visible = true
+					end
+					restoreV1Visuals()
+					if refreshRunState then
+						refreshRunState()
+					end
+					warn("resonancelab v2: activate failed: " .. tostring(err))
+				end
+			end
+
+			if camera then
+				pcall(function()
+					S.viewportConn = camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+				end)
+			end
+			pcall(function()
+				S.visibleConn = mainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+					if S.mode == "v2" and root then
+						root.Visible = mainFrame.Visible == true
+					end
+					if refreshRunState then
+						refreshRunState()
+					end
+				end)
+			end)
+-- Natural Earth 110m land rasterized to a 150x60 equirectangular grid; rows of horizontal runs
+local MAP_COLS = 150
+local MAP_ROWS = 60
+local MAP_RUNS = { 0,21,1,0,34,4,0,42,21,0,77,1,0,113,2,1,24,1,1,31,1,1,33,4,1,47,16,1,94,2,1,107,10,2,19,4,2,26,1,2,29,1,2,31,2,2,34,1,2,36,1,2,38,1,2,48,13,2,93,1,2,105,19,3,4,5,3,24,4,3,31,2,3,34,8,3,48,12,3,81,3,3,99,2,3,102,36,4,2,21,4,26,2,4,30,4,4,35,2,4,39,5,4,49,8,4,77,11,4,89,1,4,91,55,5,1,2,5,4,31,5,40,5,5,49,7,5,61,1,5,64,1,5,76,9,5,88,58,6,4,29,6,35,1,6,41,1,6,43,1,6,49,5,6,75,4,6,80,65,7,2,30,7,39,3,7,51,2,7,73,5,7,80,56,7,139,4,8,3,4,8,13,18,8,39,3,8,43,2,8,73,6,8,81,52,8,134,1,8,138,1,9,4,2,9,16,18,9,39,6,9,69,1,9,76,2,9,80,49,9,136,3,10,16,21,10,38,9,10,67,2,10,70,1,10,75,1,10,78,50,10,136,2,11,18,19,11,38,10,11,67,1,11,69,3,11,73,58,11,136,1,12,18,25,12,71,60,13,19,25,13,48,1,13,70,59,14,19,27,14,70,14,14,87,4,14,93,35,15,19,23,15,67,5,15,73,1,15,75,2,15,78,5,15,88,3,15,92,35,15,129,3,16,19,21,16,67,4,16,77,1,16,79,2,16,83,9,16,93,28,16,122,3,16,129,1,17,19,21,17,67,4,17,79,2,17,82,9,17,93,27,17,123,1,17,129,1,18,20,19,18,68,1,18,71,4,18,83,2,18,86,35,18,124,1,18,128,2,19,22,16,19,68,7,19,86,35,19,125,3,20,22,15,20,67,10,20,79,2,20,85,36,20,125,1,21,23,9,21,33,1,21,36,1,21,67,17,21,85,6,21,92,30,22,25,5,22,65,20,22,86,6,22,93,1,22,95,26,23,24,1,23,26,4,23,65,20,23,87,6,23,96,2,23,99,22,24,27,3,24,36,2,24,64,22,24,87,9,24,100,19,25,27,4,25,33,1,25,39,1,25,64,23,25,88,7,25,101,6,25,109,6,26,28,3,26,32,2,26,41,1,26,64,23,26,88,6,26,102,4,26,110,5,26,116,1,27,30,1,27,32,2,27,64,23,27,89,4,27,102,3,27,110,1,27,112,4,27,121,1,28,34,2,28,64,24,28,89,1,28,102,3,28,112,5,28,122,1,29,35,1,29,64,25,29,102,2,29,114,3,30,36,10,30,65,27,30,103,2,30,123,1,31,39,8,31,66,25,31,104,1,31,112,1,31,123,1,32,39,10,32,67,2,32,73,18,32,111,1,32,113,1,32,119,1,33,38,12,33,75,15,33,112,1,33,117,3,34,37,14,34,75,14,34,112,2,34,117,3,35,37,15,35,75,13,35,113,2,35,117,3,35,121,1,35,126,1,35,128,1,36,37,18,36,76,11,36,114,1,36,121,1,36,127,5,36,134,1,37,38,19,37,76,11,37,115,3,37,129,3,38,38,18,38,76,11,38,120,2,38,123,1,38,130,1,38,132,1,39,39,16,39,77,11,40,39,16,40,76,12,40,91,1,40,125,3,40,130,1,41,40,15,41,76,12,41,90,2,41,123,5,41,130,2,42,42,13,42,76,10,42,89,2,42,122,10,43,42,12,43,76,9,43,89,2,43,120,13,43,139,1,44,42,12,44,77,9,44,89,2,44,119,14,44,140,1,45,42,9,45,77,8,45,89,2,45,118,17,46,42,9,46,77,8,46,118,17,47,41,10,47,78,6,47,119,16,48,41,8,48,79,4,48,119,6,48,126,9,49,41,5,49,47,2,49,79,1,49,119,2,49,127,7,50,41,6,50,129,4,50,143,1,51,40,7,51,130,2,51,144,1,52,40,5,52,131,2,53,41,4,53,132,1,53,142,1,54,40,3,54,141,1,55,40,3,56,39,4,57,40,2,58,41,2 }
+			local stepFpsAnim, stepNetAnim
+
+			local function makeCard(name, x, y, w, h)
+				local card = new("Frame", {
+					Name = name,
+					BackgroundColor3 = C.card,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(w, h),
+					Position = UDim2.fromOffset(x, y),
+					ZIndex = 3,
+				}, dashboard)
+				corner(card, 4)
+				local st = stroke(card, C.border, 1, 0)
+				pcall(function()
+					local g = Instance.new("UIGradient")
+					g.Rotation = 90
+					g.Color = ColorSequence.new({
+						ColorSequenceKeypoint.new(0, C.cardTop),
+						ColorSequenceKeypoint.new(0.4, C.card),
+						ColorSequenceKeypoint.new(1, C.card),
+					})
+					g.Parent = card
+				end)
+				return card, st
+			end
+
+			local function cardHeader(card, w, iconName, title, h)
+				local hh = h or 48
+				icon(card, iconName, 16, 18, (hh - 16) / 2, C.text, { z = 4 })
+				local lbl = makeText(card, "CardTitle", title, 42, 0, w - 130, hh, { size = 15, bold = true, z = 4 })
+				hline(card, 0, hh, w, C.line, 0, 3)
+				return hh, lbl
+			end
+
+			-- ================= Frame rate card =================
+			local fpsCard = {
+				Cols = {},
+				Segs = {},
+				YLabels = {},
+				XLabels = {},
+				WindowTabs = {},
+			}
+			do
+				local W, H = 570, 288
+				local card, _ = makeCard("FrameRateCard", 77, 76, W, H)
+				local hh = cardHeader(card, W, "activity", "Frame rate", 48)
+				icon(card, "arrow-left-right", 15, 166, 16.5, C.dim, { z = 4 })
+
+				local tabDefs = {
+					{ key = 30, label = "30s" },
+					{ key = 60, label = "1m" },
+					{ key = 300, label = "5m" },
+				}
+				for i, def in ipairs(tabDefs) do
+					local btn = makeButton(card, "Range_" .. def.label, 425 + (i - 1) * 38, 8, 36, 24, {
+						bg = C.hover,
+						bgTransparency = 1,
+						radius = 3,
+						stroke = C.line,
+						z = 5,
+					})
+					local txt = makeText(btn, "Txt", def.label, 0, 0, 36, 24, { mono = true, size = 10, color = C.sub, xalign = Enum.TextXAlignment.Center, z = 6 })
+					local st = btn:FindFirstChildOfClass("UIStroke")
+					btn.MouseButton1Click:Connect(function()
+						S.fpsWindow = def.key
+						for _, t in ipairs(fpsCard.WindowTabs) do
+							local on = t.key == def.key
+							t.txt.TextColor3 = on and C.text or C.sub
+							t.stroke.Color = on and C.white or C.line
+							t.btn.BackgroundTransparency = on and 0 or 1
+						end
+						renderFpsPlot()
+					end)
+					fpsCard.WindowTabs[i] = { key = def.key, btn = btn, txt = txt, stroke = st }
+				end
+				for _, t in ipairs(fpsCard.WindowTabs) do
+					local on = t.key == S.fpsWindow
+					t.txt.TextColor3 = on and C.text or C.sub
+					t.stroke.Color = on and C.white or C.line
+					t.btn.BackgroundTransparency = on and 0 or 1
+				end
+
+				fpsCard.Value = makeText(card, "Value", "", 16, 49, 240, 30, { size = 26, bold = true, z = 4, rich = true })
+				fpsCard.Stats = makeText(card, "Stats", "Min 0  Avg 0  Max 0", 250, 55, 295, 18, { mono = true, size = 12, color = C.sub, xalign = Enum.TextXAlignment.Right, z = 4 })
+
+				local plot = new("Frame", {
+					Name = "Plot",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(498, 162),
+					Position = UDim2.fromOffset(16, 100),
+					ClipsDescendants = true,
+					ZIndex = 4,
+				}, card)
+				fpsCard.Plot = plot
+
+				for i = 1, 120 do
+					fpsCard.Cols[i] = new("Frame", {
+						Name = "Col",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = 0.76,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(4.2, 0),
+						Position = UDim2.fromOffset(0, 0),
+						ZIndex = 5,
+					}, plot)
+				end
+				local grid = new("Frame", {
+					Name = "Grid",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromScale(1, 1),
+					ZIndex = 6,
+				}, plot)
+				for k = 0, 3 do
+					local x = k * 498 / 3
+					new("Frame", {
+						Name = "GV",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = (k == 0 or k == 3) and 0.88 or 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(1, 162),
+						Position = UDim2.fromOffset(x, 0),
+						ZIndex = 6,
+					}, grid)
+				end
+				for j = 0, 4 do
+					local y = j * 162 / 4
+					new("Frame", {
+						Name = "GH",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = (j == 0 or j == 4) and 0.86 or 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(498, 1),
+						Position = UDim2.fromOffset(0, y),
+						ZIndex = 6,
+					}, grid)
+				end
+				for i = 1, 119 do
+					fpsCard.Segs[i] = new("Frame", {
+						Name = "Seg",
+						BackgroundColor3 = C.white,
+						BackgroundTransparency = 0.05,
+						BorderSizePixel = 0,
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Size = UDim2.fromOffset(1, 1.4),
+						Position = UDim2.fromOffset(0, 0),
+						ZIndex = 8,
+					}, plot)
+				end
+				fpsCard.Dot = new("Frame", {
+					Name = "Dot",
+					BackgroundColor3 = C.white,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(7, 7),
+					Position = UDim2.fromOffset(498, 80),
+					Visible = false,
+					ZIndex = 9,
+				}, plot)
+				corner(fpsCard.Dot, UDim.new(1, 0))
+
+				fpsCard.Chip = new("Frame", {
+					Name = "Chip",
+					BackgroundColor3 = C.white,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(60, 18),
+					Position = UDim2.fromOffset(430, 60),
+					ZIndex = 10,
+				}, plot)
+				corner(fpsCard.Chip, 3)
+				fpsCard.ChipText = makeText(fpsCard.Chip, "Txt", "0 FPS", 0, 0, 60, 18, { mono = true, size = 10, color = C.black, xalign = Enum.TextXAlignment.Center, z = 11, bold = true })
+
+				fpsCard.HoverLine = new("Frame", {
+					Name = "HoverLine",
+					BackgroundColor3 = C.white,
+					BackgroundTransparency = 0.45,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(1, 162),
+					Position = UDim2.fromOffset(0, 0),
+					Visible = false,
+					ZIndex = 11,
+				}, plot)
+				fpsCard.HoverPill = new("Frame", {
+					Name = "HoverPill",
+					BackgroundColor3 = C.input,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(92, 38),
+					Position = UDim2.fromOffset(0, 0),
+					Visible = false,
+					ZIndex = 12,
+				}, plot)
+				corner(fpsCard.HoverPill, 4)
+				stroke(fpsCard.HoverPill, C.borderMid, 1, 0)
+				fpsCard.HoverTime = makeText(fpsCard.HoverPill, "Time", "-00:06", 0, 2, 92, 14, { mono = true, size = 9, color = C.sub, xalign = Enum.TextXAlignment.Center, z = 13 })
+				fpsCard.HoverValue = makeText(fpsCard.HoverPill, "Value", "0.0 FPS", 0, 16, 92, 18, { mono = true, size = 10, color = C.text, xalign = Enum.TextXAlignment.Center, z = 13 })
+
+				for i = 1, 4 do
+					local y = 100 + (i - 1) * 40.5 - 7
+					fpsCard.YLabels[i] = makeText(card, "YAxis" .. i, "0", 522, y, 42, 14, { mono = true, size = 10, color = C.sub, z = 5 })
+				end
+				fpsCard.XLabels[1] = makeText(card, "XAxis1", "-30s", 16, 266, 60, 14, { mono = true, size = 10, color = C.sub, z = 5 })
+				fpsCard.XLabels[2] = makeText(card, "XAxis2", "-20s", 182, 266, 80, 14, { mono = true, size = 10, color = C.sub, xalign = Enum.TextXAlignment.Center, anchor = Vector2.new(0.5, 0), z = 5 })
+				fpsCard.XLabels[3] = makeText(card, "XAxis3", "-10s", 348, 266, 80, 14, { mono = true, size = 10, color = C.sub, xalign = Enum.TextXAlignment.Center, anchor = Vector2.new(0.5, 0), z = 5 })
+				fpsCard.XLabels[4] = makeText(card, "XAxis4", "Now", 514, 266, 60, 14, { mono = true, size = 10, color = C.sub, xalign = Enum.TextXAlignment.Right, anchor = Vector2.new(1, 0), z = 5 })
+
+				local function hoverAt(mx)
+					local series = S.fpsPlotSeries
+					if not series then
+						return
+					end
+					local n = #series
+					if n < 2 then
+						return
+					end
+					local PW, PH = 498, 162
+					local top = S.fpsPlotTop or 1
+					local t = clamp(mx / PW, 0, 1)
+					local idx = math.floor(t * (n - 1) + 0.5) + 1
+					if idx < 1 then
+						idx = 1
+					end
+					if idx > n then
+						idx = n
+					end
+					local x = (idx - 1) / (n - 1) * PW
+					local v = series[idx] or 0
+					local y = PH - clamp(v / top, 0, 1) * (PH - 4)
+					fpsCard.HoverLine.Visible = true
+					fpsCard.HoverLine.Position = UDim2.fromOffset(x, 0)
+					local remain = (n - idx) / (n - 1) * S.fpsWindow
+					if idx >= n then
+						fpsCard.HoverTime.Text = "Now"
+					else
+						fpsCard.HoverTime.Text = string.format("-%02d:%02d", math.floor(remain / 60), math.floor(remain % 60))
+					end
+					fpsCard.HoverValue.Text = string.format("%.1f FPS", v)
+					local pw = 92
+					local px = clamp(x + 10, 2, PW - pw - 2)
+					local py = clamp(y - 46, 2, PH - 40)
+					fpsCard.HoverPill.Position = UDim2.fromOffset(px, py)
+					fpsCard.HoverPill.Visible = true
+				end
+				fpsCard.HoverAt = hoverAt
+				plot.MouseMoved:Connect(function(mx)
+					local aw = plot.AbsoluteSize.X
+					if aw > 0 then
+						hoverAt((mx - plot.AbsolutePosition.X) / aw * 498)
+					end
+				end)
+				plot.MouseLeave:Connect(function()
+					fpsCard.HoverLine.Visible = false
+					fpsCard.HoverPill.Visible = false
+				end)
+
+				S.fpsCard = fpsCard
+			end
+
+			local function fpsSeriesForWindow()
+				local win = S.fpsWindow
+				if win == 30 then
+					local out = {}
+					local src = S.fpsFast
+					local n = #src
+					local first = n > 0 and src[1] or S.fps
+					for i = 1, 120 - n do
+						out[#out + 1] = first
+					end
+					for i = 1, n do
+						out[#out + 1] = src[i]
+					end
+					return out
+				end
+				local cap = win == 60 and 60 or 300
+				local src = {}
+				local all = S.fpsSlow
+				local start = math.max(1, #all - cap + 1)
+				for i = start, #all do
+					src[#src + 1] = all[i]
+				end
+				if #src < cap then
+					local pad = cap - #src
+					local first = #src > 0 and src[1] or S.fps
+					local tmp = {}
+					for i = 1, pad do
+						tmp[i] = first
+					end
+					for i = 1, #src do
+						tmp[pad + i] = src[i]
+					end
+					src = tmp
+				end
+				return resampleSeries(src, 120)
+			end
+
+			-- series = valores exibidos; norms = altura normalizada (0..1) por amostra; top = rotulo do eixo Y.
+			local function fpsApplyFrame(series, norms, top)
+				local card = S.fpsCard
+				if not card then
+					return
+				end
+				S.fpsPlotSeries = series
+				S.fpsPlotTop = top
+				local PW, PH = 498, 162
+				local n = 120
+				local dx = PW / (n - 1)
+				local ys = {}
+				for i = 1, n do
+					local v = norms and norms[i] or (series[i] or 0) / math.max(top, 0.0001)
+					ys[i] = PH - clamp(v, 0, 1) * (PH - 4)
+				end
+				for i = 1, n do
+					local col = card.Cols[i]
+					local y = ys[i]
+					col.Position = UDim2.fromOffset((i - 1) * dx, y)
+					col.Size = UDim2.fromOffset(dx + 0.6, math.max(0, PH - y))
+				end
+				for i = 1, n - 1 do
+					local seg = card.Segs[i]
+					local x1 = (i - 1) * dx
+					local y1 = ys[i]
+					local x2 = i * dx
+					local y2 = ys[i + 1]
+					local ddx = x2 - x1
+					local ddy = y2 - y1
+					local len = math.sqrt(ddx * ddx + ddy * ddy)
+					seg.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+					seg.Size = UDim2.fromOffset(math.max(0.1, len + 0.6), 1.4)
+					seg.Rotation = math.deg(math.atan2(ddy, ddx))
+				end
+				local lastY = ys[n]
+				card.Dot.Position = UDim2.fromOffset(PW, lastY)
+				card.Dot.Visible = true
+				local chipText = string.format("%d FPS", math.floor((series[n] or 0) + 0.5))
+				card.ChipText.Text = chipText
+				local cw = math.max(44, 16 + #chipText * 6.2)
+				local cx = clamp(PW - cw - 4, 2, PW - cw)
+				local cy = clamp(lastY - 24, 2, PH - 20)
+				card.Chip.Position = UDim2.fromOffset(cx, cy)
+				card.Chip.Size = UDim2.fromOffset(cw, 18)
+				local vals = { top, math.max(1, math.floor(top * 0.75 + 0.5)), math.max(1, math.floor(top * 0.5 + 0.5)), math.max(1, math.floor(top * 0.25 + 0.5)) }
+				for i = 1, 4 do
+					card.YLabels[i].Text = tostring(vals[i])
+				end
+				for k = 0, 3 do
+					card.XLabels[k + 1].Text = formatAxisLabel(S.fpsWindow * (3 - k) / 3)
+				end
+				local mn, avg, mx = seriesStats(series)
+				local statsStr = string.format("Min %d  Avg %d  Max %d", math.floor(mn + 0.5), math.floor(avg + 0.5), math.floor(mx + 0.5))
+				if statsStr ~= S.fpsStatsStr then
+					S.fpsStatsStr = statsStr
+					card.Stats.Text = statsStr
+				end
+				local shownInt = math.floor((S.fpsShown or 0) + 0.5)
+				if shownInt ~= S.fpsShownInt then
+					S.fpsShownInt = shownInt
+					card.Value.Text = string.format('<font size="26" color="#f0f4f3"><b>%d</b></font><font size="13" color="#9aa2a0"> FPS</font>', shownInt)
+				end
+				if card.HoverAt and card.HoverLine.Visible then
+					local lp = card.HoverLine.Position
+					card.HoverAt(lp.X.Offset)
+				end
+			end
+
+			local function fpsNormSeries(series, top)
+				local out = {}
+				local denom = math.max(tonumber(top) or 1, 0.0001)
+				for i = 1, 120 do
+					out[i] = clamp((series[i] or 0) / denom, 0, 1)
+				end
+				return out
+			end
+
+			local function fpsAdvanceTo(now)
+				if not S.fpsAnimOn or not S.fpsDisp then
+					return
+				end
+				local dur = math.max(tonumber(S.fpsAnimDur) or 0.3, 0.0001)
+				local p = clamp((now - (S.fpsAnimStart or now)) / dur, 0, 1)
+				for i = 1, 120 do
+					local a = S.fpsFrom and S.fpsFrom[i] or 0
+					local b = S.fpsTo and S.fpsTo[i] or 0
+					S.fpsDisp[i] = a + (b - a) * p
+					local na = S.fpsNormFrom and S.fpsNormFrom[i] or 0
+					local nb = S.fpsNormTo and S.fpsNormTo[i] or 0
+					S.fpsNorm[i] = na + (nb - na) * p
+				end
+				S.fpsDispTop = (S.fpsTopFrom or 1) + ((S.fpsTopTo or 1) - (S.fpsTopFrom or 1)) * p
+				if p >= 1 then
+					S.fpsFrom = nil
+					S.fpsTo = nil
+					S.fpsNormFrom = nil
+					S.fpsNormTo = nil
+					S.fpsAnimOn = false
+				end
+			end
+
+			renderFpsPlot = function(instant)
+				local card = S.fpsCard
+				if not card then
+					return
+				end
+				local now = S.animClock
+				if S.fpsDisp and S.fpsAnimOn then
+					fpsAdvanceTo(now)
+				end
+				local target = fpsSeriesForWindow()
+				local _, _, mx = seriesStats(target)
+				local top = niceMax(mx)
+				local targetNorm = fpsNormSeries(target, top)
+				if instant or not S.fpsDisp or not S.fpsNorm then
+					S.fpsDisp = {}
+					S.fpsNorm = {}
+					for i = 1, 120 do
+						S.fpsDisp[i] = target[i] or 0
+						S.fpsNorm[i] = targetNorm[i] or 0
+					end
+					S.fpsDispTop = top
+					S.fpsAnimOn = false
+					S.fpsFrom = nil
+					S.fpsTo = nil
+					S.fpsNormFrom = nil
+					S.fpsNormTo = nil
+					if instant or S.fpsShownInt < 0 then
+						S.fpsShown = S.fps or 0
+					end
+				else
+					local sameTarget = false
+					if S.fpsAnimOn and S.fpsTo and S.fpsTopTo == top then
+						sameTarget = true
+						for i = 1, 120 do
+							if math.abs((S.fpsTo[i] or 0) - (target[i] or 0)) > 0.01 then
+								sameTarget = false
+								break
+							end
+						end
+					end
+					if not sameTarget then
+						S.fpsFrom = {}
+						S.fpsTo = {}
+						S.fpsNormFrom = {}
+						S.fpsNormTo = {}
+						for i = 1, 120 do
+							S.fpsFrom[i] = S.fpsDisp[i] or 0
+							S.fpsTo[i] = target[i] or 0
+							S.fpsNormFrom[i] = S.fpsNorm[i] or 0
+							S.fpsNormTo[i] = targetNorm[i] or 0
+						end
+						S.fpsTopFrom = S.fpsDispTop or top
+						S.fpsTopTo = top
+						S.fpsAnimStart = now
+						S.fpsAnimDur = (S.fpsWindow == 30) and 0.30 or 1.05
+						S.fpsAnimOn = true
+					end
+				end
+				fpsApplyFrame(S.fpsDisp, S.fpsNorm, S.fpsDispTop)
+			end
+
+			-- Avanca a animacao do grafico a cada frame (chamado por onRenderStep).
+			stepFpsAnim = function(dt)
+				if not S.fpsDisp or not S.fpsCard or not S.fpsNorm then
+					return
+				end
+				local now = S.animClock
+				local wasAnim = S.fpsAnimOn
+				if wasAnim then
+					fpsAdvanceTo(now)
+				end
+				local before = S.fpsShownInt
+				if dt and dt > 0 then
+					S.fpsShown = approach(S.fpsShown or 0, S.fps or 0, dt, 12)
+					if math.abs(S.fpsShown - (S.fps or 0)) < 0.04 then
+						S.fpsShown = S.fps or 0
+					end
+				end
+				local after = math.floor((S.fpsShown or 0) + 0.5)
+				local hoverOn = S.fpsCard and S.fpsCard.HoverLine and S.fpsCard.HoverLine.Visible
+				if (not wasAnim) and after == before and not hoverOn then
+					return
+				end
+				local finished = wasAnim and not S.fpsAnimOn
+				if not finished and now - (S.lastPlotDraw or 0) < 1 / 30 then
+					return
+				end
+				S.lastPlotDraw = now
+				fpsApplyFrame(S.fpsDisp, S.fpsNorm, S.fpsDispTop)
+			end
+
+			updateFpsView = function(instant)
+				renderFpsPlot(instant)
+			end
+
+			-- ================= Session card =================
+			local sessionCard = { Cells = {} }
+			do
+				local W, H = 285, 288
+				local card, _ = makeCard("SessionCard", 658, 76, W, H)
+				local hh = cardHeader(card, W, "clock", "Session", 46)
+				sessionCard.Timer = makeText(card, "Timer", "00:00:00", 145, 0, 124, 46, { mono = true, size = 13, color = C.text, xalign = Enum.TextXAlignment.Right, z = 4 })
+
+				local av = new("Frame", {
+					Name = "Avatar",
+					BackgroundColor3 = C.hover,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(42, 42),
+					Position = UDim2.fromOffset(14, 55),
+					ClipsDescendants = true,
+					ZIndex = 4,
+				}, card)
+				corner(av, 5)
+				stroke(av, C.borderMid, 1, 0.25)
+				local avImg = new("ImageLabel", {
+					Name = "Thumb",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromScale(1, 1),
+					ScaleType = Enum.ScaleType.Crop,
+					Visible = false,
+					ZIndex = 5,
+				}, av)
+				local avTxt = makeText(av, "Initials", initials, 0, 0, 42, 42, { size = 14, bold = true, xalign = Enum.TextXAlignment.Center, color = C.sub, z = 5 })
+				registerAvatarSink(function(url, ini)
+					avTxt.Text = ini
+					if url and url ~= "" then
+						avImg.Image = url
+						avImg.Visible = true
+						avTxt.Visible = false
+					else
+						avImg.Visible = false
+						avTxt.Visible = true
+					end
+				end)
+
+				local dn = "Player"
+				pcall(function()
+					dn = tostring(localPlayer.DisplayName or localPlayer.Name or "Player")
+				end)
+				sessionCard.Name = makeText(card, "Name", dn, 68, 54, 200, 22, { size = 15, bold = true, z = 4 })
+				sessionCard.Name.TextTruncate = Enum.TextTruncate.AtEnd
+				sessionCard.Status = makeText(card, "Status", "", 68, 75, 200, 16, { size = 12, color = C.sub, rich = true, z = 4 })
+				sessionCard.Status.TextTruncate = Enum.TextTruncate.AtEnd
+
+				hline(card, 14, 108, W - 28, C.line, 0, 4)
+				makeText(card, "PlayersLabel", "Players", 14, 118, 120, 18, { size = 13, color = C.sub, z = 4 })
+				sessionCard.Players = makeText(card, "PlayersValue", "0 / 0", 150, 114, W - 164, 24, { size = 16, bold = true, xalign = Enum.TextXAlignment.Right, rich = true, z = 4 })
+
+				for i = 0, 79 do
+					local col = i % 20
+					local row = math.floor(i / 20)
+					sessionCard.Cells[i + 1] = new("Frame", {
+						Name = "Cell" .. (i + 1),
+						BackgroundColor3 = C.cell,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(11.2, 19.2),
+						Position = UDim2.fromOffset(14 + col * 12.65, 158 + row * 20.5),
+						ZIndex = 4,
+					}, card)
+					corner(sessionCard.Cells[i + 1], 2)
+				end
+
+				sessionCard.OpenSlots = makeText(card, "OpenSlots", "0 open slots", 14, 250, 140, 18, { size = 12, color = C.sub, z = 4 })
+				sessionCard.Percent = makeText(card, "Percent", "0%", 165, 248, W - 179, 20, { mono = true, size = 12, color = C.text, xalign = Enum.TextXAlignment.Right, z = 4 })
+
+				S.sessionCard = sessionCard
+			end
+
+			local function updateSessionGrid(players, maxPlayers)
+				local card = S.sessionCard
+				if not card then
+					return
+				end
+				local p = math.max(0, players or 0)
+				local m = math.max(0, maxPlayers or 0)
+				if S.gridPlayers == p and S.gridMax == m then
+					return
+				end
+				S.gridPlayers, S.gridMax = p, m
+				local ratio = m > 0 and clamp(p / m, 0, 1) or 0
+				local white = math.floor(ratio * 80 + 0.5)
+				for i = 1, 80 do
+					local cell = card.Cells[i]
+					local isNext = i == white + 1 and p < m
+					cell.BackgroundColor3 = i <= white and C.text or (isNext and C.sub or C.cell)
+					cell.BackgroundTransparency = isNext and 0.1 or 0
+				end
+				card.OpenSlots.Text = string.format("%d open slots", math.max(0, m - p))
+				card.Percent.Text = string.format("%d%%", math.floor(ratio * 100 + 0.5))
+				card.Players.Text = string.format('<font color="#f0f4f3"><b>%d</b></font><font color="#9aa2a0"> / %d</font>', p, m)
+			end
+
+			local function updateSessionHealth(health, maxHealth)
+				local card = S.sessionCard
+				if not card then
+					return
+				end
+				local hp = math.max(0, math.floor((health or 0) + 0.5))
+				if hp > 0 then
+					card.Status.Text = string.format('<font color="#9aa2a0">Alive</font>  <font color="#f0f4f3">%d HP</font>', hp)
+				else
+					card.Status.Text = '<font color="#9aa2a0">Dead</font>'
+				end
+			end
+
+			updateSessionTick = function()
+				local card = S.sessionCard
+				if not card then
+					return
+				end
+				card.Timer.Text = formatClock(os.time() - S.startedAt)
+			end
+
+			-- ================= Server regions card =================
+			local regionsCard = { Dots = {}, NavCode = nil }
+			do
+				local W, H = 570, 217
+				local card, _ = makeCard("ServerRegionsCard", 77, 374, W, H)
+				local hh = cardHeader(card, W, "globe", "Server regions", 44)
+
+				regionsCard.Dot = new("Frame", {
+					Name = "ActiveDot",
+					BackgroundColor3 = C.green,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(6, 6),
+					Position = UDim2.fromOffset(414, 19),
+					ZIndex = 5,
+				}, card)
+				corner(regionsCard.Dot, UDim.new(1, 0))
+				regionsCard.Code = makeText(card, "Code", "FRA", 426, 0, 44, 44, { mono = true, size = 11, bold = true, z = 4 })
+				regionsCard.Ping = makeText(card, "Ping", "0 ms", 470, 0, 86, 44, { mono = true, size = 11, color = C.sub, xalign = Enum.TextXAlignment.Right, z = 4 })
+
+				local MW, MH = 391, 144
+				local mapFrame = new("Frame", {
+					Name = "Map",
+					BackgroundColor3 = Color3.fromRGB(13, 17, 16),
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(MW, MH),
+					Position = UDim2.fromOffset(14, 48),
+					ClipsDescendants = true,
+					ZIndex = 4,
+				}, card)
+				corner(mapFrame, 2)
+				stroke(mapFrame, C.line, 1, 0.4)
+				regionsCard.Map = mapFrame
+
+				if MAP_RUNS and MAP_COLS and MAP_ROWS then
+					local total = #MAP_RUNS
+					local i = 1
+					while i + 2 <= total do
+						local r = MAP_RUNS[i]
+						local startCol = MAP_RUNS[i + 1]
+						local len = MAP_RUNS[i + 2]
+						new("Frame", {
+							Name = "Land",
+							BackgroundColor3 = C.land,
+							BackgroundTransparency = 0.08,
+							BorderSizePixel = 0,
+							Size = UDim2.fromOffset(len / MAP_COLS * MW + 0.5, MH / MAP_ROWS + 0.5),
+							Position = UDim2.fromOffset(startCol / MAP_COLS * MW, r / MAP_ROWS * MH),
+							ZIndex = 5,
+						}, mapFrame)
+						i = i + 3
+					end
+				end
+				local grid = new("Frame", {
+					Name = "MapGrid",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromScale(1, 1),
+					ZIndex = 6,
+				}, mapFrame)
+				for k = 1, 5 do
+					new("Frame", {
+						Name = "MV",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(1, MH),
+						Position = UDim2.fromOffset(k * MW / 6, 0),
+						ZIndex = 6,
+					}, grid)
+				end
+				for j = 1, 3 do
+					new("Frame", {
+						Name = "MH",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(MW, 1),
+						Position = UDim2.fromOffset(0, j * MH / 4),
+						ZIndex = 6,
+					}, grid)
+				end
+				for idx, dotDef in ipairs(CITY_DOTS) do
+					local px, py = mapPoint(dotDef.lon, dotDef.lat, MW, MH)
+					local dot = new("Frame", {
+						Name = "City" .. idx,
+						BackgroundColor3 = C.pink,
+						BorderSizePixel = 0,
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Size = UDim2.fromOffset(4, 4),
+						Position = UDim2.fromOffset(px, py),
+						ZIndex = 7,
+					}, mapFrame)
+					corner(dot, UDim.new(1, 0))
+				end
+				regionsCard.Active = new("Frame", {
+					Name = "ActiveRegion",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(13, 13),
+					Position = UDim2.fromOffset(0, 0),
+					ZIndex = 8,
+				}, mapFrame)
+				stroke(regionsCard.Active, C.white, 1, 0)
+				corner(regionsCard.Active, UDim.new(1, 0))
+				local activeCore = new("Frame", {
+					Name = "Core",
+					BackgroundColor3 = C.green,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(5, 5),
+					Position = UDim2.fromScale(0.5, 0.5),
+					ZIndex = 9,
+				}, regionsCard.Active)
+				corner(activeCore, UDim.new(1, 0))
+
+				local colX = 411
+				regionsCard.City = makeText(card, "City", "Frankfurt", colX, 50, 145, 22, { size = 15, bold = true, z = 4 })
+				regionsCard.Zone = makeText(card, "Zone", "Europe", colX, 72, 145, 16, { size = 11, color = C.sub, z = 4 })
+				regionsCard.Tr = makeText(card, "Tr", "TR  ~2430 km", colX, 96, 145, 16, { mono = true, size = 11, color = C.sub, z = 4 })
+				regionsCard.Live = makeText(card, "Live", "Live  0 ms", colX, 114, 145, 16, { mono = true, size = 11, color = C.text, z = 4 })
+				regionsCard.Fiber = makeText(card, "Fiber", "", colX, 132, 145, 16, { mono = true, size = 11, color = C.dim, z = 4, visible = false })
+
+				local prevBtn = makeButton(card, "PrevRegion", 149, 184, 26, 26, { bg = C.card, radius = 4, stroke = C.line, z = 5 })
+				icon(prevBtn, "chevron-left", 14, 0, 0, C.sub, { pos = UDim2.fromScale(0.5, 0.5), anchor = Vector2.new(0.5, 0.5), z = 6 })
+				bindHover(prevBtn, C.card, C.hover, C.line, C.borderMid)
+				regionsCard.NavCode = makeText(card, "NavCode", "FRA", 185, 184, 49, 26, { mono = true, size = 11, bold = true, xalign = Enum.TextXAlignment.Center, z = 5 })
+				local nextBtn = makeButton(card, "NextRegion", 244, 184, 26, 26, { bg = C.card, radius = 4, stroke = C.line, z = 5 })
+				icon(nextBtn, "chevron-right", 14, 0, 0, C.sub, { pos = UDim2.fromScale(0.5, 0.5), anchor = Vector2.new(0.5, 0.5), z = 6 })
+				bindHover(nextBtn, C.card, C.hover, C.line, C.borderMid)
+				prevBtn.MouseButton1Click:Connect(function()
+					S.regionIndex = ((S.regionIndex - 2) % #REGIONS) + 1
+					S.regionAuto = false
+					updateRegionsUi(S.ping)
+				end)
+				nextBtn.MouseButton1Click:Connect(function()
+					S.regionIndex = (S.regionIndex % #REGIONS) + 1
+					S.regionAuto = false
+					updateRegionsUi(S.ping)
+				end)
+
+				S.regionsCard = regionsCard
+			end
+
+			updateRegionsUi = function(ping)
+				local card = S.regionsCard
+				if not card then
+					return
+				end
+				local idx = S.regionIndex
+				local reg = REGIONS[idx] or REGIONS[1]
+				S.ping = ping or S.ping or 0
+				local pingMs = math.floor((S.ping or 0) + 0.5)
+				card.Code.Text = reg.code
+				card.Ping.Text = string.format("%d ms", pingMs)
+				card.City.Text = reg.city
+				card.Zone.Text = reg.zone
+				card.Tr.Text = "TR  " .. reg.tr
+				card.Live.Text = string.format("Live  %d ms", pingMs)
+				if reg.fiberMin then
+					card.Fiber.Visible = true
+					card.Fiber.Text = string.format("Fiber min  %d ms", reg.fiberMin)
+				else
+					card.Fiber.Visible = false
+					card.Fiber.Text = ""
+				end
+				if card.NavCode then
+					card.NavCode.Text = reg.code
+				end
+				if card.Active and card.Map then
+					local px, py = mapPoint(reg.lon, reg.lat, 391, 144)
+					card.Active.Position = UDim2.fromOffset(px, py)
+				end
+			end
+			-- ================= Protection card =================
+			local protectionCard = { Ticks = {}, Rows = {} }
+			updateProtectionUi = function()
+				local card = S.protectionCard
+				if not card then
+					return
+				end
+				local active = 0
+				for i, row in ipairs(card.Rows) do
+					local on = false
+					local tog = toggles[row.key]
+					if tog and tog.Value == true then
+						on = true
+					end
+					if on then
+						active = active + 1
+					end
+					row.on = on
+					if on then
+						row.box.BackgroundColor3 = C.white
+						row.box.BackgroundTransparency = 0
+						row.boxStroke.Transparency = 1
+						row.label.TextColor3 = C.text
+					else
+						row.box.BackgroundColor3 = C.cell
+						row.box.BackgroundTransparency = 0
+						row.boxStroke.Transparency = 1
+						row.label.TextColor3 = C.sub
+					end
+				end
+				local lit = active * 10
+				for i = 1, 40 do
+					local tick = card.Ticks[i]
+					if i <= lit then
+						tick.BackgroundColor3 = C.white
+						tick.BackgroundTransparency = 0
+					else
+						tick.BackgroundColor3 = C.cell
+						tick.BackgroundTransparency = 0
+					end
+				end
+				card.Count.Text = tostring(active) .. "/4"
+				if card.BtnText then
+					card.BtnText.Text = active > 0 and "Active" or "Open"
+				end
+				if card.BtnStroke then
+					card.BtnStroke.Color = active > 0 and C.white or C.line
+				end
+			end
+			do
+				local W, H = 285, 217
+				local card, _ = makeCard("ProtectionCard", 658, 374, W, H)
+				cardHeader(card, W, "shield-check", "Protection", 44)
+
+				local btn = makeButton(card, "OpenBtn", 215, 8, 56, 28, { bg = C.card, radius = 4, stroke = C.line, z = 5 })
+				local btnStroke = btn:FindFirstChildOfClass("UIStroke")
+				local btnText = makeText(btn, "Txt", "Open", 0, 0, 56, 28, { size = 11, bold = true, color = C.text, xalign = Enum.TextXAlignment.Center, z = 6 })
+				bindHover(btn, C.card, C.hover, C.line, C.borderMid)
+				btn.MouseButton1Click:Connect(function()
+					openPage("Invincibility")
+				end)
+				protectionCard.Btn = btn
+				protectionCard.BtnText = btnText
+				protectionCard.BtnStroke = btnStroke
+
+				local cx, cy = 82, 140
+				for i = 0, 39 do
+					local a = -math.pi / 2 + i * (math.pi * 2 / 40)
+					local tick = new("Frame", {
+						Name = "Tick" .. (i + 1),
+						BackgroundColor3 = C.cell,
+						BorderSizePixel = 0,
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Size = UDim2.fromOffset(3, 15),
+						Position = UDim2.fromOffset(cx + math.cos(a) * 41.5, cy + math.sin(a) * 41.5),
+						Rotation = math.deg(a) + 90,
+						ZIndex = 5,
+					}, card)
+					corner(tick, 1)
+					protectionCard.Ticks[i + 1] = tick
+				end
+				protectionCard.Count = makeText(card, "Count", "0/4", cx - 45, 116, 90, 28, { size = 24, bold = true, xalign = Enum.TextXAlignment.Center, z = 6 })
+				protectionCard.ActiveLabel = makeText(card, "ActiveLabel", "active", cx - 45, 144, 90, 16, { size = 11, color = C.sub, xalign = Enum.TextXAlignment.Center, z = 6 })
+
+				local rowDefs = {
+					{ key = "AntiGrab", label = "Anti Grab" },
+					{ key = "GucciAntiGrab", label = "Auto Gucci" },
+					{ key = "AntiExplosion", label = "Anti Explosion" },
+					{ key = "AntiVoid", label = "Anti Void" },
+				}
+				for i, def in ipairs(rowDefs) do
+					local y = 80 + (i - 1) * 24
+					local rowBtn = makeButton(card, "Row_" .. def.key, 144, y, 130, 22, { bg = C.card, bgTransparency = 1, radius = 3, z = 5 })
+					local box = new("Frame", {
+						Name = "Box",
+						BackgroundColor3 = C.cell,
+						BackgroundTransparency = 0,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(10, 10),
+						Position = UDim2.fromOffset(3, 6),
+						ZIndex = 6,
+					}, rowBtn)
+					corner(box, 1.5)
+					local boxStroke = stroke(box, C.borderMid, 1.2, 1)
+					local lbl = makeText(rowBtn, "Lbl", def.label, 20, 0, 108, 22, { size = 12.5, color = C.sub, z = 6 })
+					local row = { key = def.key, box = box, boxStroke = boxStroke, label = lbl, btn = rowBtn, on = false }
+					rowBtn.MouseEnter:Connect(function()
+						rowBtn.BackgroundTransparency = 0.4
+						rowBtn.BackgroundColor3 = C.hover
+					end)
+					rowBtn.MouseLeave:Connect(function()
+						rowBtn.BackgroundTransparency = 1
+					end)
+					rowBtn.MouseButton1Click:Connect(function()
+						local tog = toggles[def.key]
+						if tog and type(tog.SetValue) == "function" then
+							pcall(function()
+								tog:SetValue(not tog.Value)
+							end)
+						end
+						updateProtectionUi()
+					end)
+					protectionCard.Rows[i] = row
+				end
+				S.protectionCard = protectionCard
+			end
+
+			-- ================= Download card =================
+			local downloadCard = { Bars = {} }
+			local function downTarget()
+				local hist = S.downHist
+				local n = #hist
+				local src = {}
+				if n < 40 then
+					local first = n > 0 and hist[1] or 0
+					for i = 1, 40 - n do
+						src[i] = first
+					end
+					for i = 1, n do
+						src[40 - n + i] = hist[i]
+					end
+				else
+					for i = 1, 40 do
+						src[i] = hist[n - 40 + i]
+					end
+				end
+				local mx = 0
+				for i = 1, 40 do
+					local v = src[i] or 0
+					if v > mx then
+						mx = v
+					end
+				end
+				return src, math.max(mx, 1)
+			end
+
+			-- Desenha um frame interpolado do grafico de download (barras + rodape).
+			-- norms = altura normalizada (0..1) por barra; series = valores exibidos no rodape.
+			local function downApplyFrame(series, norms, scaleMax)
+				local card = S.downloadCard
+				if not card then
+					return
+				end
+				scaleMax = math.max(tonumber(scaleMax) or 1, 0.0001)
+				local baseY = 194
+				local sum, mx = 0, 0
+				for i = 1, 40 do
+					local v = series[i] or 0
+					if v > mx then
+						mx = v
+					end
+					sum = sum + v
+					local ratio = norms and norms[i] or clamp(v / scaleMax, 0, 1)
+					local hgt = 6 + clamp(ratio, 0, 1) * 98
+					local bar = card.Bars[i]
+					bar.Position = UDim2.fromOffset(16 + (i - 1) * 6.575, baseY - hgt)
+					bar.Size = UDim2.fromOffset(4.2, hgt)
+				end
+				local footer = string.format("Avg %d   Peak %d", math.floor(sum / 40 + 0.5), math.floor(mx + 0.5))
+				if footer ~= S.downFooterStr then
+					S.downFooterStr = footer
+					card.Footer.Text = footer
+				end
+			end
+			do
+				local W, H = 295, 243
+				local card, _ = makeCard("DownloadCard", 68, 610, W, H)
+				cardHeader(card, W, "download", "Download", 48)
+				downloadCard.Value = makeText(card, "Value", "", 16, 52, 263, 28, { size = 20, bold = true, z = 4, rich = true })
+				for i = 1, 40 do
+					local isLight = (i % 2 == 0)
+					downloadCard.Bars[i] = new("Frame", {
+						Name = "Bar" .. i,
+						BackgroundColor3 = isLight and Color3.fromRGB(232, 236, 234) or Color3.fromRGB(122, 129, 126),
+						BackgroundTransparency = isLight and 0.12 or 0.3,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(4.2, 6),
+						Position = UDim2.fromOffset(16 + (i - 1) * 6.575, 188),
+						ZIndex = 5,
+					}, card)
+					corner(downloadCard.Bars[i], 1)
+				end
+				downloadCard.Footer = makeText(card, "Footer", "Avg 0   Peak 0", 16, 214, 263, 18, { mono = true, size = 11, color = C.sub, z = 4 })
+				S.downloadCard = downloadCard
+			end
+
+			-- ================= Upload card =================
+			local uploadCard = { Cols = {}, Segs = {} }
+			local function upTarget()
+				local hist = S.upHist
+				local n = #hist
+				local cap = 60
+				local src = {}
+				if n < cap then
+					local first = n > 0 and hist[1] or 0
+					for i = 1, cap - n do
+						src[i] = first
+					end
+					for i = 1, n do
+						src[cap - n + i] = hist[i]
+					end
+				else
+					for i = 1, cap do
+						src[i] = hist[n - cap + i]
+					end
+				end
+				local series = resampleSeries(src, 60)
+				local mx = 0
+				for i = 1, 60 do
+					local v = src[i] or 0
+					if v > mx then
+						mx = v
+					end
+				end
+				return series, niceMax(mx)
+			end
+
+			-- Desenha um frame interpolado do grafico de upload (barras, linha, dot e rodape).
+			-- norms = altura normalizada (0..1) por amostra; series = valores exibidos no rodape.
+			local function upApplyFrame(series, norms, top)
+				local card = S.uploadCard
+				if not card then
+					return
+				end
+				top = math.max(tonumber(top) or 1, 0.0001)
+				local PW, PH = 244, 108
+				local dx = PW / 59
+				local ys = {}
+				local sum, mx = 0, 0
+				for i = 1, 60 do
+					local v = series[i] or 0
+					if v > mx then
+						mx = v
+					end
+					sum = sum + v
+					local nrm = norms and norms[i] or clamp(v / top, 0, 1)
+					ys[i] = PH - clamp(nrm, 0, 1) * (PH - 4)
+				end
+				for i = 1, 60 do
+					local col = card.Cols[i]
+					local y = ys[i]
+					col.Position = UDim2.fromOffset((i - 1) * dx, y)
+					col.Size = UDim2.fromOffset(dx + 0.6, math.max(0, PH - y))
+				end
+				for i = 1, 59 do
+					local seg = card.Segs[i]
+					local x1 = (i - 1) * dx
+					local y1 = ys[i]
+					local x2 = i * dx
+					local y2 = ys[i + 1]
+					local ddx = x2 - x1
+					local ddy = y2 - y1
+					local len = math.sqrt(ddx * ddx + ddy * ddy)
+					seg.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+					seg.Size = UDim2.fromOffset(math.max(0.1, len + 0.6), 1.3)
+					seg.Rotation = math.deg(math.atan2(ddy, ddx))
+				end
+				card.Dot.Position = UDim2.fromOffset(PW, ys[60])
+				local footer = string.format("Avg %d   Peak %d", math.floor(sum / 60 + 0.5), math.floor(mx + 0.5))
+				if footer ~= S.upFooterStr then
+					S.upFooterStr = footer
+					card.Footer.Text = footer
+				end
+			end
+			do
+				local W, H = 276, 243
+				local card, _ = makeCard("UploadCard", 375, 610, W, H)
+				cardHeader(card, W, "upload", "Upload", 48)
+				uploadCard.Value = makeText(card, "Value", "", 16, 52, 244, 28, { size = 20, bold = true, z = 4, rich = true })
+
+				local plot = new("Frame", {
+					Name = "Plot",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(244, 108),
+					Position = UDim2.fromOffset(16, 96),
+					ClipsDescendants = true,
+					ZIndex = 4,
+				}, card)
+				uploadCard.Plot = plot
+				for i = 1, 60 do
+					uploadCard.Cols[i] = new("Frame", {
+						Name = "Col",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = 0.76,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(4.8, 0),
+						Position = UDim2.fromOffset(0, 0),
+						ZIndex = 5,
+					}, plot)
+				end
+				local grid = new("Frame", {
+					Name = "Grid",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					Size = UDim2.fromScale(1, 1),
+					ZIndex = 6,
+				}, plot)
+				for k = 1, 3 do
+					new("Frame", {
+						Name = "GV",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(1, 108),
+						Position = UDim2.fromOffset(k * 244 / 4, 0),
+						ZIndex = 6,
+					}, grid)
+				end
+				for j = 0, 4 do
+					local y = j * 108 / 4
+					new("Frame", {
+						Name = "GH",
+						BackgroundColor3 = C.grid,
+						BackgroundTransparency = (j == 0 or j == 4) and 0.86 or 0.93,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(244, 1),
+						Position = UDim2.fromOffset(0, y),
+						ZIndex = 6,
+					}, grid)
+				end
+				for i = 1, 59 do
+					uploadCard.Segs[i] = new("Frame", {
+						Name = "Seg",
+						BackgroundColor3 = C.white,
+						BackgroundTransparency = 0.05,
+						BorderSizePixel = 0,
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Size = UDim2.fromOffset(1, 1.3),
+						Position = UDim2.fromOffset(0, 0),
+						ZIndex = 8,
+					}, plot)
+				end
+				uploadCard.Dot = new("Frame", {
+					Name = "Dot",
+					BackgroundColor3 = C.white,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(5, 5),
+					Position = UDim2.fromOffset(244, 50),
+					ZIndex = 9,
+				}, plot)
+				corner(uploadCard.Dot, UDim.new(1, 0))
+				uploadCard.Footer = makeText(card, "Footer", "Avg 0   Peak 0", 16, 214, 244, 18, { mono = true, size = 11, color = C.sub, z = 4 })
+				S.uploadCard = uploadCard
+			end
+
+			-- Avanca as series exibidas de download/upload ate o instante `now`.
+			local function netAdvanceSeries(now)
+				if not S.downDisp or not S.upDisp then
+					return
+				end
+				local dur = math.max(tonumber(S.netAnimDur) or 1, 0.0001)
+				local p = clamp((now - (S.netAnimStart or now)) / dur, 0, 1)
+				if not S.downNorm then
+					S.downNorm = {}
+				end
+				if not S.upNorm then
+					S.upNorm = {}
+				end
+				for i = 1, 40 do
+					local a = S.downFrom and S.downFrom[i] or 0
+					local b = S.downTo and S.downTo[i] or 0
+					S.downDisp[i] = a + (b - a) * p
+					local na = S.downNormFrom and S.downNormFrom[i] or 0
+					local nb = S.downNormTo and S.downNormTo[i] or 0
+					S.downNorm[i] = na + (nb - na) * p
+				end
+				for i = 1, 60 do
+					local a = S.upFrom and S.upFrom[i] or 0
+					local b = S.upTo and S.upTo[i] or 0
+					S.upDisp[i] = a + (b - a) * p
+					local na = S.upNormFrom and S.upNormFrom[i] or 0
+					local nb = S.upNormTo and S.upNormTo[i] or 0
+					S.upNorm[i] = na + (nb - na) * p
+				end
+				S.downDispTop = (S.downTopFrom or 1) + ((S.downTopTo or 1) - (S.downTopFrom or 1)) * p
+				S.upDispTop = (S.upTopFrom or 1) + ((S.upTopTo or 1) - (S.upTopFrom or 1)) * p
+				if p >= 1 then
+					S.netAnimOn = false
+					S.downFrom, S.downTo = nil, nil
+					S.upFrom, S.upTo = nil, nil
+					S.downNormFrom, S.downNormTo = nil, nil
+					S.upNormFrom, S.upNormTo = nil, nil
+				end
+			end
+
+			-- Atualiza os textos "N Kbps" suavizados; retorna true quando algum mudou.
+			local function netApplyValues()
+				local dl = S.downloadCard
+				local up = S.uploadCard
+				local changed = false
+				if dl and dl.Value then
+					local num, unit = formatRate(S.netDispDown or 0)
+					local total = num .. " " .. unit
+					if total ~= S.netDownShown then
+						S.netDownShown = total
+						dl.Value.Text = string.format('<font size="20" color="#f0f4f3"><b>%s</b></font><font size="12" color="#9aa2a0"> %s</font>', num, unit)
+						changed = true
+					end
+				end
+				if up and up.Value then
+					local num, unit = formatRate(S.netDispUp or 0)
+					local total = num .. " " .. unit
+					if total ~= S.netUpShown then
+						S.netUpShown = total
+						up.Value.Text = string.format('<font size="20" color="#f0f4f3"><b>%s</b></font><font size="12" color="#9aa2a0"> %s</font>', num, unit)
+						changed = true
+					end
+				end
+				return changed
+			end
+
+			-- Recebe uma amostra nova (1 Hz): inicia a transicao das series e dos valores.
+			updateNetUi = function(instant)
+				local dl = S.downloadCard
+				local up = S.uploadCard
+				if not dl or not up then
+					return
+				end
+				local dsrc, dtop = downTarget()
+				local usrc, utop = upTarget()
+				local snap = instant == true or S.downDisp == nil or S.upDisp == nil or S.downNorm == nil or S.upNorm == nil
+				if snap then
+					S.downDisp = {}
+					S.upDisp = {}
+					S.downNorm = {}
+					S.upNorm = {}
+					for i = 1, 40 do
+						S.downDisp[i] = dsrc[i] or 0
+						S.downNorm[i] = clamp((dsrc[i] or 0) / dtop, 0, 1)
+					end
+					for i = 1, 60 do
+						S.upDisp[i] = usrc[i] or 0
+						S.upNorm[i] = clamp((usrc[i] or 0) / utop, 0, 1)
+					end
+					S.downDispTop = dtop
+					S.upDispTop = utop
+					S.netAnimOn = false
+					S.downFrom, S.downTo = nil, nil
+					S.upFrom, S.upTo = nil, nil
+					S.downNormFrom, S.downNormTo = nil, nil
+					S.upNormFrom, S.upNormTo = nil, nil
+					S.netDispDown = S.downNow or 0
+					S.netDispUp = S.upNow or 0
+				else
+					if S.netAnimOn then
+						netAdvanceSeries(S.animClock)
+					end
+					S.downFrom = {}
+					S.downTo = {}
+					S.downNormFrom = {}
+					S.downNormTo = {}
+					for i = 1, 40 do
+						S.downFrom[i] = S.downDisp[i] or 0
+						S.downTo[i] = dsrc[i] or 0
+						S.downNormFrom[i] = S.downNorm[i] or 0
+						S.downNormTo[i] = clamp((dsrc[i] or 0) / dtop, 0, 1)
+					end
+					S.upFrom = {}
+					S.upTo = {}
+					S.upNormFrom = {}
+					S.upNormTo = {}
+					for i = 1, 60 do
+						S.upFrom[i] = S.upDisp[i] or 0
+						S.upTo[i] = usrc[i] or 0
+						S.upNormFrom[i] = S.upNorm[i] or 0
+						S.upNormTo[i] = clamp((usrc[i] or 0) / utop, 0, 1)
+					end
+					S.downTopFrom = S.downDispTop or 1
+					S.downTopTo = dtop
+					S.upTopFrom = S.upDispTop or 1
+					S.upTopTo = utop
+					S.netAnimStart = S.animClock
+					S.netAnimDur = 1.0
+					S.netAnimOn = true
+				end
+				downApplyFrame(S.downDisp, S.downNorm, S.downDispTop)
+				upApplyFrame(S.upDisp, S.upNorm, S.upDispTop)
+				netApplyValues()
+			end
+
+			renderUploadPlot = function(instant)
+				local up = S.uploadCard
+				if not up then
+					return
+				end
+				if instant == true or S.upDisp == nil or S.upNorm == nil then
+					local usrc, utop = upTarget()
+					S.upDisp = {}
+					S.upNorm = {}
+					for i = 1, 60 do
+						S.upDisp[i] = usrc[i] or 0
+						S.upNorm[i] = clamp((usrc[i] or 0) / utop, 0, 1)
+					end
+					S.upDispTop = utop
+					S.netAnimOn = false
+				end
+				upApplyFrame(S.upDisp, S.upNorm, S.upDispTop)
+			end
+
+			-- Passo por frame (onRenderStep): interpola series e aproxima os valores exibidos.
+			stepNetAnim = function(dt)
+				if not S.downDisp or not S.upDisp then
+					return
+				end
+				if S.netAnimOn then
+					netAdvanceSeries(S.animClock)
+					if not S.netAnimOn or S.animClock - (S.lastNetDraw or 0) >= 1 / 30 then
+						S.lastNetDraw = S.animClock
+						downApplyFrame(S.downDisp, S.downNorm, S.downDispTop)
+						upApplyFrame(S.upDisp, S.upNorm, S.upDispTop)
+					end
+				end
+				if dt and dt > 0 then
+					local td, tu = S.downNow or 0, S.upNow or 0
+					local ad = approach(S.netDispDown or 0, td, dt, 9)
+					local au = approach(S.netDispUp or 0, tu, dt, 9)
+					if math.abs(ad - td) < 0.005 then
+						ad = td
+					end
+					if math.abs(au - tu) < 0.005 then
+						au = tu
+					end
+					S.netDispDown = ad
+					S.netDispUp = au
+					netApplyValues()
+				end
+			end
+
+			-- ================= Quick access card =================
+			renderCube = function()
+				local q = S.quickCard
+				if not q then
+					return
+				end
+				local t = S.cubeAngle
+				q.Ring1.Rotation = t * 0.5
+				q.Ring2.Rotation = -t * 0.8
+				q.CubeA.Rotation = 45 + math.sin(t * 0.035) * 26
+				q.CubeB.Rotation = -t * 0.7
+				q.Heart.Rotation = math.sin(t * 0.05) * 10
+				for i, sat in ipairs(q.Satellites) do
+					local a = math.rad(t * (0.55 + i * 0.08)) + i * 2.1
+					sat.Position = UDim2.fromOffset(141 + math.cos(a) * 48, 110 + math.sin(a) * 20)
+					sat.BackgroundTransparency = 0.2 + 0.3 * (0.5 + 0.5 * math.sin(a * 2 + i))
+				end
+			end
+			do
+				local W, H = 282, 243
+				local card, _ = makeCard("QuickAccessCard", 662, 610, W, H)
+				cardHeader(card, W, "layout-grid", "Quick access", 48)
+
+				local ocx, ocy = 141, 110
+				local qa = { Satellites = {} }
+				qa.Ring1 = icon(card, "aperture", 92, 0, 0, Color3.fromRGB(196, 202, 200), {
+					pos = UDim2.fromOffset(ocx, ocy),
+					anchor = Vector2.new(0.5, 0.5),
+					transparency = 0.22,
+					z = 6,
+				})
+				qa.Ring2 = icon(card, "aperture", 64, 0, 0, Color3.fromRGB(111, 119, 117), {
+					pos = UDim2.fromOffset(ocx, ocy),
+					anchor = Vector2.new(0.5, 0.5),
+					transparency = 0.12,
+					z = 7,
+				})
+				qa.CubeA = new("Frame", {
+					Name = "CubeA",
+					BackgroundColor3 = Color3.fromRGB(24, 29, 28),
+					BackgroundTransparency = 0.2,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(56, 56),
+					Position = UDim2.fromOffset(ocx, ocy),
+					Rotation = 45,
+					ZIndex = 8,
+				}, card)
+				corner(qa.CubeA, 6)
+				stroke(qa.CubeA, Color3.fromRGB(154, 161, 159), 1.5, 0)
+				qa.CubeB = new("Frame", {
+					Name = "CubeB",
+					BackgroundColor3 = Color3.fromRGB(34, 40, 38),
+					BackgroundTransparency = 0.1,
+					BorderSizePixel = 0,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Size = UDim2.fromOffset(38, 38),
+					Position = UDim2.fromOffset(ocx, ocy),
+					ZIndex = 9,
+				}, card)
+				corner(qa.CubeB, 5)
+				stroke(qa.CubeB, Color3.fromRGB(213, 218, 216), 1.3, 0)
+				qa.Heart = icon(card, "heart", 24, 0, 0, C.text, {
+					pos = UDim2.fromOffset(ocx, ocy),
+					anchor = Vector2.new(0.5, 0.5),
+					z = 10,
+				})
+				for i = 1, 3 do
+					local sat = new("Frame", {
+						Name = "Sat" .. i,
+						BackgroundColor3 = i == 1 and C.white or (i == 2 and C.sub or Color3.fromRGB(120, 126, 124)),
+						BorderSizePixel = 0,
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Size = UDim2.fromOffset(4 + (i % 2), 4 + (i % 2)),
+						Position = UDim2.fromOffset(ocx, ocy),
+						ZIndex = 11,
+					}, card)
+					corner(sat, UDim.new(1, 0))
+					qa.Satellites[i] = sat
+				end
+
+				-- Rodape do card no frame de referencia: divisor + icone sobre o rotulo, sem caixa.
+				hline(card, 14, 166, W - 28, C.line, 0.3, 6)
+				local shortcuts = {
+					{ label = "Visuals", iconName = "moon-star", key = "Visual" },
+					{ label = "Player", iconName = "user-pen", key = "Player" },
+					{ label = "Settings", iconName = "settings", key = "Settings" },
+				}
+				for i, def in ipairs(shortcuts) do
+					local btn = makeButton(card, "Quick_" .. def.label, 14 + (i - 1) * 86, 172, 82, 56, { bg = C.hover, bgTransparency = 1, radius = 4, z = 6 })
+					icon(btn, def.iconName, 17, 32.5, 4, C.text, { z = 7 })
+					makeText(btn, "Lbl", def.label, 0, 24, 82, 18, { size = 12, color = C.text, xalign = Enum.TextXAlignment.Center, z = 7 })
+					btn.MouseEnter:Connect(function()
+						btn.BackgroundTransparency = 0.45
+					end)
+					btn.MouseLeave:Connect(function()
+						btn.BackgroundTransparency = 1
+					end)
+					btn.MouseButton1Click:Connect(function()
+						openPage(def.key)
+					end)
+				end
+
+				S.quickCard = qa
+				renderCube()
+			end
+			-- ================= Sidebar drawer =================
+			-- Cada item aponta para a aba real do v1 e, quando existe, para a ancora
+			-- (groupbox/tabbox) que deve ser rolada ate o topo ao abrir a pagina.
+			local MENU_ITEMS = {
+				{ id = "home", label = "Home", icon = "house", kind = "dash" },
+				{ id = "antis", label = "Anti's", icon = "shield", children = {
+					{ id = "antis-main", label = "Main", tab = "Invincibility", anchor = "Antis" },
+					{ id = "antis-config", label = "Config", tab = "Invincibility", anchor = "Config" },
+				} },
+				{ id = "target", label = "Target", icon = "crosshair", tab = "Target" },
+				{ id = "blobman", label = "Blobman", icon = "bot", tab = "Blobman" },
+				{ id = "server", label = "Server", icon = "layers-plus", children = {
+					{ id = "server-hop", label = "Server-hop", tab = "Home", anchor = "Server" },
+					{ id = "server-misc", label = "Misc", tab = "Misc" },
+					{ id = "server-lists", label = "Lists", tab = "Lists" },
+					{ id = "server-blacklist", label = "Blacklist", tab = "Blacklist" },
+				} },
+				{ id = "grabs", label = "Grabs", icon = "hand-grab", tab = "Combat", anchor = "Grabs" },
+				{ id = "gamevisuals", label = "Game Visuals", icon = "moon-star", children = {
+					{ id = "gv-map", label = "Map", kind = "dash" },
+					{ id = "gv-sounds", label = "Sounds", tab = "Visual", anchor = "Character" },
+					{ id = "gv-items", label = "Items", tab = "Visual" },
+					{ id = "gv-gui", label = "GUI", tab = "Settings" },
+					{ id = "gv-effects", label = "Effects", tab = "Shaders", anchor = "Graphics" },
+				} },
+				{ id = "player", label = "Player", icon = "user-round", tab = "Player" },
+				{ id = "animations", label = "Animations", icon = "gauge", tab = "Player", anchor = "Animations" },
+				{ id = "toycontrol", label = "Toy Control", icon = "brain-circuit", children = {
+					{ id = "toy-toys", label = "Toys", tab = "Toys" },
+					{ id = "toy-auras", label = "Auras", tab = "Combat", anchor = "Toy Auras" },
+					{ id = "toy-explosions", label = "Explosions", tab = "Toys", anchor = "Explosions" },
+				} },
+				{ id = "visualesp", label = "Visual ESP", icon = "list", tab = "Visual", anchor = "ESP" },
+			}
+			local MORE_ITEMS = {
+				{ id = "tutorial", label = "Tutorial", icon = "book-open", tab = "Home", anchor = "Welcome Back" },
+				{ id = "poses", label = "Poses", icon = "boxes", tab = "AutoClicker", anchor = "Pose Setup" },
+				{ id = "whitelist", label = "Whitelist", icon = "book-user", tab = "Lists", anchor = "Whitelist" },
+				{ id = "keyboard", label = "Keyboard", icon = "keyboard", tab = "Keybinds" },
+				{ id = "uisettings", label = "UI Settings", icon = "sliders-horizontal", tab = "Settings", anchor = "Menu" },
+			}
+			-- Icone do rail -> item do drawer destacado/expandido quando o mouse passa por cima.
+			local RAIL_MENU = {
+				home = "home",
+				inv = "antis",
+				target = "target",
+				config = "uisettings",
+				server = "server",
+				grabs = "grabs",
+				visuals = "gamevisuals",
+				player = "player",
+				anims = "animations",
+				toy = "toycontrol",
+				esp = "visualesp",
+			}
+
+			-- Inverso do RAIL_MENU: grupo focado no drawer acende o icone correspondente no rail.
+			local RAIL_BY_MENU = {}
+			for railId, menuId in pairs(RAIL_MENU) do
+				RAIL_BY_MENU[menuId] = railId
+			end
+			-- Regioes de hover do conjunto drawer (drawer + busca + lista + rodape).
+			local drawerRegions = {}
+
+			-- Flyout de opcoes por icone do rail: grupos com filhos mostram as opcoes
+			-- (ex.: Anti's -> Main, Config); itens unicos mostram a propria funcao.
+			local CHILD_ICONS = {
+				["antis-main"] = "shield",
+				["antis-config"] = "settings",
+				["server-hop"] = "layers-plus",
+				["server-misc"] = "bot",
+				["server-lists"] = "list",
+				["server-blacklist"] = "shield",
+				["gv-map"] = "house",
+				["gv-sounds"] = "gauge",
+				["gv-items"] = "boxes",
+				["gv-gui"] = "sliders-horizontal",
+				["gv-effects"] = "moon-star",
+				["toy-toys"] = "brain-circuit",
+				["toy-auras"] = "hand-grab",
+				["toy-explosions"] = "boxes",
+			}
+			local FLYOUT = {}
+			do
+				local byId = {}
+				for _, it in ipairs(MENU_ITEMS) do
+					byId[it.id] = it
+				end
+				for _, it in ipairs(MORE_ITEMS) do
+					byId[it.id] = it
+				end
+				for railId, menuId in pairs(RAIL_MENU) do
+					local item = byId[menuId]
+					if item then
+						local rows = {}
+						if item.children and #item.children > 0 then
+							for _, ch in ipairs(item.children) do
+								rows[#rows + 1] = {
+									id = ch.id,
+									label = ch.label,
+									icon = CHILD_ICONS[ch.id] or item.icon,
+									kind = ch.kind,
+									tab = ch.tab,
+									anchor = ch.anchor,
+								}
+							end
+						else
+							rows[1] = {
+								id = item.id,
+								label = item.label,
+								icon = item.icon,
+								kind = item.kind,
+								tab = item.tab,
+								anchor = item.anchor,
+							}
+						end
+						FLYOUT[railId] = { title = item.label, rows = rows }
+					end
+				end
+			end
+			local scheduleFlyoutClose, stepFlyout
+
+			local function refreshRailHot()
+				if not S.railItems then
+					return
+				end
+				local hotId = nil
+				if S.flyoutOpen and S.flyoutRail then
+					hotId = S.flyoutRail
+				elseif S.railHover and S.railHover ~= "search" then
+					hotId = S.railHover
+				elseif S.drawerOpen and S.focusId then
+					hotId = RAIL_BY_MENU[S.focusId]
+				end
+				S.railHot = hotId
+				for key, item in pairs(S.railItems) do
+					local lit = (item.active == true) or (key == hotId)
+					tweenProp(item.btn, "BackgroundTransparency", lit and 0.1 or 1, 0.14, "outCubic")
+					tweenProp(item.btn, "BackgroundColor3", C.hover, 0.14, "outCubic")
+					tweenProp(item.icon, "ImageColor3", lit and C.text or C.sub, 0.14, "outCubic")
+					tweenProp(item.stroke, "Transparency", lit and 0.72 or 1, 0.14, "outCubic")
+				end
+			end
+
+			-- O drawer desliza para fora de tras do rail (clip em x=61): rail + drawer
+			-- formam um painel unico; o rail nunca e coberto e o icone focado fica aceso.
+			local drawerClip = new("Frame", {
+				Name = "DrawerClip",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(248, 894),
+				Position = UDim2.fromOffset(61, 0),
+				ClipsDescendants = true,
+				ZIndex = 19,
+			}, stage)
+			local drawer = new("Frame", {
+				Name = "Drawer",
+				BackgroundColor3 = C.rail,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(248, 894),
+				Position = UDim2.fromOffset(-248, 0),
+				Visible = false,
+				ClipsDescendants = true,
+				ZIndex = 20,
+			}, drawerClip)
+			S.drawer = drawer
+			vline(drawer, 247, 0, 894, C.line, 0, 21)
+
+			makeText(drawer, "Brand", "resonancelab", 24, 20, 150, 22, { size = 15, bold = true, z = 22 })
+			local collapseBtn = makeButton(drawer, "CollapseBtn", 208, 17, 28, 28, { bg = C.hover, bgTransparency = 1, radius = 4, z = 22 })
+			icon(collapseBtn, "panel-left", 17, 5.5, 5.5, C.sub, { z = 23 })
+			collapseBtn.MouseEnter:Connect(function()
+				collapseBtn.BackgroundTransparency = 0
+			end)
+			collapseBtn.MouseLeave:Connect(function()
+				collapseBtn.BackgroundTransparency = 1
+			end)
+			collapseBtn.MouseButton1Click:Connect(function()
+				if closeDrawer then
+					closeDrawer(false)
+				else
+					setDrawer(false)
+				end
+			end)
+			hline(drawer, 0, 62, 248, C.line, 0, 21)
+
+			local searchWrap = new("Frame", {
+				Name = "FindTab",
+				BackgroundColor3 = C.input,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(220, 36),
+				Position = UDim2.fromOffset(14, 76),
+				Active = true,
+				ZIndex = 22,
+			}, drawer)
+			corner(searchWrap, 4)
+			stroke(searchWrap, C.border, 1, 0)
+			icon(searchWrap, "search", 14, 10, 11, C.dim, { z = 23 })
+			local searchBox = new("TextBox", {
+				Name = "FindTabInput",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(164, 36),
+				Position = UDim2.fromOffset(30, 0),
+				FontFace = GOTHAM,
+				TextSize = 12,
+				TextColor3 = C.text,
+				PlaceholderText = "Find a tab",
+				PlaceholderColor3 = C.dim,
+				Text = "",
+				ClearTextOnFocus = false,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Center,
+				ZIndex = 23,
+			}, searchWrap)
+			searchBox.Focused:Connect(function()
+				searchWrap:FindFirstChildOfClass("UIStroke").Color = C.borderMid
+				S.drawerSearchFocused = true
+				S.drawerCloseAt = nil
+			end)
+			searchBox.FocusLost:Connect(function()
+				searchWrap:FindFirstChildOfClass("UIStroke").Color = C.border
+				S.drawerSearchFocused = false
+				if scheduleDrawerClose then
+					scheduleDrawerClose(0.15)
+				end
+			end)
+			searchWrap.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+					local okF = pcall(function()
+						searchBox:CaptureFocus()
+					end)
+					if okF then
+						S.drawerSearchFocused = true
+						S.drawerCloseAt = nil
+					end
+				end
+			end)
+			local searchClear = makeButton(searchWrap, "ClearSearch", 196, 8, 20, 20, { bg = C.hover, bgTransparency = 1, radius = 3, z = 24, visible = false })
+			icon(searchClear, "x", 12, 4, 4, C.sub, { z = 25 })
+			searchClear.MouseEnter:Connect(function()
+				searchClear.BackgroundTransparency = 0
+			end)
+			searchClear.MouseLeave:Connect(function()
+				searchClear.BackgroundTransparency = 1
+			end)
+			searchClear.MouseButton1Click:Connect(function()
+				S.syncingSearch = true
+				applyQuery("")
+				S.syncingSearch = false
+				pcall(function()
+					searchBox:CaptureFocus()
+				end)
+			end)
+			S.searchBox = searchBox
+			S.searchClear = searchClear
+			searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+				if S.syncingSearch then
+					return
+				end
+				S.syncingSearch = true
+				applyQuery(searchBox.Text)
+				S.syncingSearch = false
+			end)
+
+			local scroll = new("ScrollingFrame", {
+				Name = "MenuScroll",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(14, 122),
+				Size = UDim2.fromOffset(220, 670),
+				CanvasSize = UDim2.fromOffset(0, 0),
+				AutomaticCanvasSize = Enum.AutomaticSize.Y,
+				ScrollBarThickness = 0,
+				ScrollBarImageTransparency = 1,
+				ScrollingDirection = Enum.ScrollingDirection.Y,
+				ClipsDescendants = true,
+				ZIndex = 22,
+			}, drawer)
+			S.scroll = scroll
+
+			local function scrollMenuTo(id)
+				if not S.scroll or not id then
+					return
+				end
+				local y = S.menuPos and S.menuPos[id]
+				if not y then
+					return
+				end
+				local viewH = 668
+				local cur = tonumber(S.menuScrollY) or 0
+				local top = y - 6
+				local bottom = y + 42 + 6
+				if top < cur then
+					cur = top
+				elseif bottom > cur + viewH then
+					cur = bottom - viewH
+				end
+				local maxY = math.max(0, (tonumber(S.menuHeight) or 0) - viewH)
+				cur = clamp(cur, 0, maxY)
+				S.menuScrollY = cur
+				pcall(function()
+					S.scroll.CanvasPosition = Vector2.new(0, cur)
+				end)
+			end
+
+			local function rebuildMenu()
+				for _, ch in ipairs(scroll:GetChildren()) do
+					ch:Destroy()
+				end
+				new("UIListLayout", {
+					FillDirection = Enum.FillDirection.Vertical,
+					HorizontalAlignment = Enum.HorizontalAlignment.Left,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, 2),
+				}, scroll)
+				local order = 0
+				local cursorY = 0
+				local positions = {}
+				local function nextOrder(height)
+					order = order + 1
+					local y = cursorY
+					cursorY = cursorY + (height or 0) + 2
+					return order, y
+				end
+				local q = S.query or ""
+				local focusId = (q == "") and S.focusId or nil
+
+				local function section(text)
+					local ord = nextOrder(24)
+					local holder = new("Frame", {
+						Name = "Section_" .. text,
+						BackgroundTransparency = 1,
+						BorderSizePixel = 0,
+						Size = UDim2.fromOffset(212, 24),
+						LayoutOrder = ord,
+						ZIndex = 23,
+					}, scroll)
+					makeText(holder, "Txt", text, 8, 4, 180, 16, { mono = true, size = 9, color = C.dim, z = 24 })
+				end
+
+				local function activateItem(item)
+					if item.kind == "dash" then
+						showDashboard()
+					elseif item.tab then
+						openPage(item.tab, item.anchor)
+					end
+				end
+
+				local function topItem(item, childList, expanded)
+					local isDash = item.kind == "dash"
+					local hasChildren = item.children ~= nil and #item.children > 0
+					local focused = focusId ~= nil and focusId == item.id
+					local selected
+					if isDash then
+						selected = S.showDashboard == true
+					elseif hasChildren then
+						selected = false
+					else
+						selected = (S.pageKey ~= nil) and (S.pageKey == item.tab) and S.pageAnchor == nil
+					end
+					local hot = selected or focused or expanded
+					local accent = selected or focused
+					local ord, y = nextOrder(40)
+					positions[item.id] = y
+					local btn = makeButton(scroll, "Item_" .. item.id, 0, 0, 220, 40, {
+						bg = accent and C.active or C.hover,
+						bgTransparency = (accent or expanded) and 0 or 1,
+						radius = 6,
+						z = 23,
+					})
+					btn.Size = UDim2.fromOffset(220, 40)
+					btn.LayoutOrder = ord
+					local baseTransp = (accent or expanded) and 0 or 1
+					local baseStroke = accent and 0.55 or ((expanded and 0.35) or 1)
+					local st = stroke(btn, C.white, 1, baseStroke)
+					local ic = icon(btn, item.icon, 18, 10, 11, hot and C.text or C.sub, { z = 24 })
+					makeText(btn, "Lbl", item.label, 38, 0, 142, 40, { size = 14, bold = accent, color = C.text, transparency = hot and 0 or 0.12, z = 24 })
+					if hasChildren then
+						local chev = icon(btn, "chevron-right", 14, 196, 13, hot and C.sub or C.dim, { z = 24 })
+						chev.Rotation = expanded and 90 or 0
+					end
+					btn.MouseEnter:Connect(function()
+						if not accent then
+							btn.BackgroundTransparency = 0
+							btn.BackgroundColor3 = C.hover
+							st.Transparency = 0.7
+							ic.ImageColor3 = C.text
+						end
+					end)
+					btn.MouseLeave:Connect(function()
+						if not accent then
+							btn.BackgroundTransparency = baseTransp
+							st.Transparency = baseStroke
+							ic.ImageColor3 = (expanded and C.text) or C.sub
+						end
+					end)
+					btn.MouseButton1Click:Connect(function()
+						if hasChildren then
+							if q == "" then
+								S.expanded[item.id] = not (S.expanded[item.id] == true)
+								rebuildMenu()
+							end
+						else
+							S.menuSelectedId = nil
+							activateItem(item)
+						end
+					end)
+
+					if hasChildren and expanded then
+						for _, child in ipairs(childList) do
+							local csel = (q == "") and (S.menuSelectedId == child.id)
+							local cOrd = nextOrder(34)
+							local cbtn = makeButton(scroll, "Sub_" .. child.id, 0, 0, 220, 34, {
+								bg = csel and C.active or C.hover,
+								bgTransparency = csel and 0 or 1,
+								radius = 6,
+								z = 23,
+							})
+							cbtn.Size = UDim2.fromOffset(220, 34)
+							cbtn.LayoutOrder = cOrd
+							new("Frame", {
+								Name = "Guide",
+								BackgroundColor3 = C.line,
+								BorderSizePixel = 0,
+								Size = UDim2.fromOffset(1, 20),
+								Position = UDim2.fromOffset(19, 7),
+								ZIndex = 24,
+							}, cbtn)
+							makeText(cbtn, "Lbl", child.label, 38, 0, 170, 34, { size = 13, color = csel and C.text or C.sub, z = 24 })
+							cbtn.MouseEnter:Connect(function()
+								if not csel then
+									cbtn.BackgroundTransparency = 0
+									cbtn.BackgroundColor3 = C.hover
+								end
+							end)
+							cbtn.MouseLeave:Connect(function()
+								if not csel then
+									cbtn.BackgroundTransparency = 1
+								end
+							end)
+							cbtn.MouseButton1Click:Connect(function()
+								activateItem(child)
+								S.menuSelectedId = child.id
+							end)
+						end
+					end
+				end
+
+				local function matchesItem(text, tab)
+					if q == "" then
+						return true
+					end
+					if textMatches(text, q) then
+						return true
+					end
+					if tab and textMatches(tab, q) then
+						return true
+					end
+					return false
+				end
+
+				section("MENU")
+				for _, item in ipairs(MENU_ITEMS) do
+					if q == "" then
+						local expanded = item.children ~= nil and S.expanded[item.id] == true
+						topItem(item, item.children or {}, expanded)
+					else
+						local topHit = matchesItem(item.label, item.tab)
+						local kids = {}
+						if item.children then
+							for _, child in ipairs(item.children) do
+								if matchesItem(child.label, child.tab) then
+									kids[#kids + 1] = child
+								end
+							end
+							if topHit and #kids == 0 then
+								kids = item.children
+							end
+						end
+						if topHit or #kids > 0 then
+							topItem(item, kids, #kids > 0)
+						end
+					end
+				end
+
+				section("MORE")
+				for _, item in ipairs(MORE_ITEMS) do
+					if q == "" or matchesItem(item.label, item.tab) then
+						local focused = focusId ~= nil and focusId == item.id
+						local ord, y = nextOrder(34)
+						positions[item.id] = y
+						local btn = makeButton(scroll, "More_" .. item.id, 0, 0, 220, 34, {
+							bg = focused and C.active or C.hover,
+							bgTransparency = focused and 0 or 1,
+							radius = 6,
+							z = 23,
+						})
+						btn.Size = UDim2.fromOffset(220, 34)
+						btn.LayoutOrder = ord
+						stroke(btn, C.white, 1, focused and 0.55 or 1)
+						local ic = icon(btn, item.icon, 16, 11, 9, focused and C.text or C.sub, { z = 24 })
+						makeText(btn, "Lbl", item.label, 38, 0, 168, 34, { size = 13, color = focused and C.text or C.sub, z = 24 })
+						btn.MouseEnter:Connect(function()
+							if not focused then
+								btn.BackgroundTransparency = 0
+								ic.ImageColor3 = C.text
+							end
+						end)
+						btn.MouseLeave:Connect(function()
+							if not focused then
+								btn.BackgroundTransparency = 1
+								ic.ImageColor3 = C.sub
+							end
+						end)
+						btn.MouseButton1Click:Connect(function()
+							S.menuSelectedId = nil
+							activateItem(item)
+						end)
+					end
+				end
+
+				S.menuPos = positions
+				S.menuHeight = cursorY
+				if q ~= "" then
+					S.menuScrollY = 0
+				elseif focusId and positions[focusId] then
+					scrollMenuTo(focusId)
+				end
+			end
+
+			applyQuery = function(text)
+				local raw = tostring(text or "")
+				local trimmed = raw:match("^%s*(.-)%s*$") or ""
+				S.query = string.lower(trimmed)
+				if S.headerSearch and S.headerSearch.Text ~= raw then
+					S.headerSearch.Text = raw
+				end
+				if S.searchBox and S.searchBox.Text ~= raw then
+					S.searchBox.Text = raw
+				end
+				if S.searchClear then
+					S.searchClear.Visible = raw ~= ""
+				end
+				if S.drawer then
+					rebuildMenu()
+					if S.query ~= "" and S.scroll then
+						S.menuScrollY = 0
+						pcall(function()
+							S.scroll.CanvasPosition = Vector2.new(0, 0)
+						end)
+					end
+				end
+			end
+
+			-- Slide do drawer dentro do DrawerClip: S.drawerP vai de 0 (x=-248, atras do rail)
+			-- a 1 (x=0, encostado no rail em x=61 do stage).
+			local function stepDrawer()
+				if not drawer then
+					return
+				end
+				local to = tonumber(S.drawerTo) or 0
+				if S.drawerBusy or (S.drawerP or 0) ~= to then
+					local dur = tonumber(S.drawerDur) or 0
+					local p = 1
+					if dur > 0 then
+						p = clamp((S.animClock - (S.drawerStart or 0)) / dur, 0, 1)
+					end
+					local from = tonumber(S.drawerFrom) or 0
+					S.drawerP = from + (to - from) * p
+					if p >= 1 then
+						S.drawerP = to
+						S.drawerBusy = false
+					end
+				end
+				local eased = easeOutCubic(S.drawerP or 0)
+				pcall(function()
+					drawer.Position = UDim2.fromOffset(-248 + 248 * eased, 0)
+				end)
+				if (not S.drawerOpen) and (S.drawerP or 0) <= 0.0001 then
+					S.drawerP = 0
+					if drawer.Visible then
+						drawer.Visible = false
+					end
+				end
+			end
+
+			setDrawer = function(open, opts)
+				open = open == true
+				opts = opts or {}
+				local was = S.drawerOpen
+				if open then
+					S.drawerCloseAt = nil
+					if closeFlyout then
+						closeFlyout(true)
+					end
+					if opts.focus ~= nil then
+						S.focusId = (opts.focus ~= false) and tostring(opts.focus) or nil
+					end
+					if opts.expand ~= nil and opts.expand ~= false and opts.expand ~= "" then
+						S.expanded[tostring(opts.expand)] = true
+					end
+					rebuildMenu()
+				elseif opts.clearFocus then
+					S.focusId = nil
+				end
+				S.drawerOpen = open
+				if was ~= open or opts.force == true then
+					S.drawerFrom = S.drawerP or 0
+					S.drawerTo = open and 1 or 0
+					S.drawerStart = S.animClock
+					S.drawerDur = opts.instant and 0 or (open and 0.24 or 0.18)
+					S.drawerBusy = true
+				end
+				if open then
+					drawer.Visible = true
+				end
+				stepDrawer()
+				refreshRailHot()
+				if not open and S.searchBox and S.drawerSearchFocused then
+					pcall(function()
+						S.searchBox:ReleaseFocus()
+					end)
+					S.drawerSearchFocused = false
+				end
+				if open and opts.focusSearch then
+					S.drawerPinned = true
+					if S.searchBox then
+						pcall(function()
+							S.searchBox:CaptureFocus()
+						end)
+					end
+				end
+			end
+
+			closeDrawer = function(immediate)
+				local wasOpen = S.drawerOpen == true
+				local pnow = tonumber(S.drawerP) or 0
+				S.drawerCloseAt = nil
+				S.drawerPinned = false
+				S.drawerHover = false
+				S.railHover = nil
+				S.headerSearchFocused = false
+				S.focusId = nil
+				for k in pairs(drawerRegions) do
+					drawerRegions[k] = nil
+				end
+				refreshRailHot()
+				if (not wasOpen) and pnow <= 0 then
+					return
+				end
+				setDrawer(false, { instant = immediate == true })
+			end
+
+			scheduleDrawerClose = function(delay)
+				if not S.drawerOpen then
+					return
+				end
+				if S.drawerPinned or S.drawerHover or S.drawerSearchFocused or S.headerSearchFocused then
+					return
+				end
+				S.drawerCloseAt = S.animClock + (tonumber(delay) or 0.12)
+			end
+
+			drawerSearchToggle = function()
+				if S.drawerOpen then
+					if S.drawerPinned then
+						closeDrawer(false)
+						return
+					end
+					-- Drawer veio de hover: o clique no icone de busca fixa e foca o campo.
+					S.drawerPinned = true
+					S.drawerCloseAt = nil
+					if S.searchBox then
+						local okF = pcall(function()
+							S.searchBox:CaptureFocus()
+						end)
+						if okF then
+							S.drawerSearchFocused = true
+						end
+					end
+					return
+				end
+				setDrawer(true, { focus = false, focusSearch = true, force = true })
+			end
+
+			drawerRailEnter = function(id)
+				if not S.drawer then
+					return
+				end
+				S.railHover = id
+				S.drawerCloseAt = nil
+				if id == "search" then
+					-- Busca abre o drawer completo so no clique; hover so destaca o icone.
+					if S.flyoutOpen then
+						closeFlyout(false)
+					end
+					refreshRailHot()
+					return
+				end
+				if not S.drawerOpen then
+					-- Hover no icone: flyout compacto com as opcoes daquele grupo.
+					openFlyout(id)
+					refreshRailHot()
+					return
+				end
+				-- Drawer de busca aberto: hover no rail foca/expande o grupo no drawer.
+				if S.flyoutOpen then
+					closeFlyout(true)
+				end
+				local menuId = RAIL_MENU[id]
+				if not menuId then
+					refreshRailHot()
+					return
+				end
+				local changed = (S.focusId ~= menuId)
+				S.focusId = menuId
+				if S.expanded[menuId] ~= true then
+					S.expanded[menuId] = true
+					changed = true
+				end
+				if changed then
+					rebuildMenu()
+				end
+				scrollMenuTo(menuId)
+				refreshRailHot()
+			end
+
+			drawerRailLeave = function(id)
+				if S.railHover == id then
+					S.railHover = nil
+				end
+				refreshRailHot()
+				if S.drawerOpen then
+					scheduleDrawerClose(0.12)
+				end
+				if S.flyoutOpen and S.flyoutRail == id and scheduleFlyoutClose then
+					scheduleFlyoutClose(0.14)
+				end
+			end
+
+			-- O drawer e seus filhos contam como uma unica area de hover: entrar em qualquer
+			-- regiao cancela o fechamento; so quando todas sao deixadas ele agenda o fechamento.
+			local function regionEnter(key)
+				if not S.drawerOpen then
+					return
+				end
+				drawerRegions[key] = true
+				S.drawerHover = true
+				S.drawerCloseAt = nil
+			end
+			local function regionLeave(key)
+				if drawerRegions[key] == nil then
+					return
+				end
+				drawerRegions[key] = nil
+				local still = next(drawerRegions) ~= nil
+				S.drawerHover = still
+				if not still then
+					scheduleDrawerClose(0.12)
+				end
+			end
+			local function bindDrawerRegion(obj, key)
+				if not obj then
+					return
+				end
+				obj.MouseEnter:Connect(function()
+					regionEnter(key)
+				end)
+				obj.MouseLeave:Connect(function()
+					regionLeave(key)
+				end)
+			end
+			bindDrawerRegion(drawerClip, "clip")
+			bindDrawerRegion(drawer, "drawer")
+			bindDrawerRegion(scroll, "scroll")
+			bindDrawerRegion(searchWrap, "find")
+
+			if S.headerSearch then
+				S.headerSearch.Focused:Connect(function()
+					S.headerSearchFocused = true
+					S.drawerCloseAt = nil
+					if not S.drawerOpen then
+						S.drawerPinned = false
+						setDrawer(true, { focus = false })
+					end
+				end)
+				S.headerSearch.FocusLost:Connect(function()
+					S.headerSearchFocused = false
+					scheduleDrawerClose(0.15)
+				end)
+			end
+
+			-- cartao de usuario no rodape do drawer
+			hline(drawer, 0, 802, 248, C.line, 0, 21)
+			local userCard = new("Frame", {
+				Name = "DrawerUser",
+				BackgroundColor3 = C.footer,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(248, 92),
+				Position = UDim2.fromOffset(0, 803),
+				ZIndex = 21,
+			}, drawer)
+			local uav = new("Frame", {
+				Name = "Avatar",
+				BackgroundColor3 = C.hover,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(32, 32),
+				Position = UDim2.fromOffset(16, 28),
+				ClipsDescendants = true,
+				ZIndex = 22,
+			}, userCard)
+			corner(uav, UDim.new(1, 0))
+			stroke(uav, C.border, 1, 0)
+			local uavImg = new("ImageLabel", {
+				Name = "Thumb",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromScale(1, 1),
+				ScaleType = Enum.ScaleType.Crop,
+				Visible = false,
+				ZIndex = 23,
+			}, uav)
+			local uavTxt = makeText(uav, "Initials", initials, 0, 0, 32, 32, { size = 10, bold = true, xalign = Enum.TextXAlignment.Center, color = C.sub, z = 23 })
+			registerAvatarSink(function(url, ini)
+				uavTxt.Text = ini
+				if url and url ~= "" then
+					uavImg.Image = url
+					uavImg.Visible = true
+					uavTxt.Visible = false
+				else
+					uavImg.Visible = false
+					uavTxt.Visible = true
+				end
+			end)
+			local displayName = "Player"
+			local userName = "player"
+			pcall(function()
+				displayName = tostring(localPlayer.DisplayName or localPlayer.Name or "Player")
+				userName = tostring(localPlayer.Name or "player")
+			end)
+			makeText(userCard, "Name", displayName, 58, 24, 136, 18, { size = 13, bold = true, z = 22 }).TextTruncate = Enum.TextTruncate.AtEnd
+			makeText(userCard, "User", "@" .. userName, 58, 42, 136, 16, { size = 11, color = C.sub, z = 22 }).TextTruncate = Enum.TextTruncate.AtEnd
+			local gearBtn = makeButton(userCard, "GearBtn", 202, 31, 28, 28, { bg = C.hover, bgTransparency = 1, radius = 4, z = 23 })
+			icon(gearBtn, "settings", 16, 6, 6, C.sub, { z = 24 })
+			gearBtn.MouseEnter:Connect(function()
+				gearBtn.BackgroundTransparency = 0
+			end)
+			gearBtn.MouseLeave:Connect(function()
+				gearBtn.BackgroundTransparency = 1
+			end)
+			gearBtn.MouseButton1Click:Connect(function()
+				S.menuSelectedId = nil
+				openPage("Settings", "Menu")
+			end)
+			bindDrawerRegion(userCard, "user")
+
+			-- ================= Flyout de opcoes do rail =================
+			-- Dropdown ancorado abaixo do icone do rail: hover no icone revela as opcoes
+			-- daquele grupo de cima para baixo (altura animada com clip), sem cobrir o rail.
+			local flyout = new("Frame", {
+				Name = "RailFlyout",
+				BackgroundColor3 = C.header,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(180, 1),
+				Position = UDim2.fromOffset(67, 8),
+				Visible = false,
+				ClipsDescendants = true,
+				ZIndex = 40,
+			}, stage)
+			corner(flyout, 6)
+			stroke(flyout, C.borderMid, 1, 0.35)
+			S.flyout = flyout
+
+			local flyoutRegions = {}
+			local function clearFlyoutRegions()
+				for k in pairs(flyoutRegions) do
+					flyoutRegions[k] = nil
+				end
+				S.flyoutHover = false
+			end
+			local function flyoutRegionEnter(key)
+				if not S.flyoutOpen then
+					return
+				end
+				flyoutRegions[key] = true
+				S.flyoutHover = true
+				S.flyoutCloseAt = nil
+			end
+			local function flyoutRegionLeave(key)
+				if flyoutRegions[key] == nil then
+					return
+				end
+				flyoutRegions[key] = nil
+				local still = next(flyoutRegions) ~= nil
+				S.flyoutHover = still
+				if not still then
+					scheduleFlyoutClose(0.12)
+				end
+			end
+			local function bindFlyoutRegion(obj, key)
+				obj.MouseEnter:Connect(function()
+					flyoutRegionEnter(key)
+				end)
+				obj.MouseLeave:Connect(function()
+					flyoutRegionLeave(key)
+				end)
+			end
+			bindFlyoutRegion(flyout, "flyout")
+
+			local function metricFlyout(railId)
+				local def = FLYOUT[railId]
+				if not def then
+					return nil
+				end
+				local rows = def.rows
+				local showTitle = (#rows > 1) and type(def.title) == "string" and def.title ~= ""
+				local h = 6 + (showTitle and 20 or 0) + #rows * 32 + (#rows - 1) * 2 + 6
+				local maxLen = 0
+				for _, r in ipairs(rows) do
+					local l = #tostring(r.label or "")
+					if l > maxLen then
+						maxLen = l
+					end
+				end
+				if showTitle then
+					local tl = #tostring(def.title) * 0.82
+					if tl > maxLen then
+						maxLen = tl
+					end
+				end
+				local w = clamp(58 + maxLen * 6.9 + ((#rows == 1) and 16 or 0), 122, 232)
+				local item = S.railItems and S.railItems[railId]
+				local cy = (item and item.def and tonumber(item.def.y)) or 447
+				-- topo logo abaixo do quadrado do icone (42px centrado em cy) + 6px de respiro
+				local top = cy + 27
+				if top + h > 886 then
+					top = math.max(8, 886 - h)
+				end
+				return w, h, top, showTitle
+			end
+
+			local function clearFlyoutRows()
+				for _, ch in ipairs(flyout:GetChildren()) do
+					ch:Destroy()
+				end
+				S.flyoutRows = {}
+				clearFlyoutRegions()
+			end
+
+			local function buildFlyoutRows(railId, w, h, showTitle)
+				clearFlyoutRows()
+				local def = FLYOUT[railId]
+				if not def then
+					return
+				end
+				local rows = def.rows
+				local rowW = w - 12
+				local y = 6
+				if showTitle then
+					local title = makeText(flyout, "FlyTitle", string.upper(tostring(def.title)), 12, y + 1, w - 24, 18, { mono = true, size = 10, color = C.dim, z = 42 })
+					title.TextXAlignment = Enum.TextXAlignment.Left
+					y = y + 20
+				end
+				for _, row in ipairs(rows) do
+					local selected = false
+					if row.kind == "dash" then
+						selected = S.showDashboard == true
+					elseif row.tab then
+						selected = (S.pageKey == row.tab) and ((S.pageAnchor or nil) == (row.anchor or nil))
+					end
+					local rb = makeButton(flyout, "Opt_" .. row.id, 6, y, rowW, 32, {
+						bg = selected and C.active or C.hover,
+						bgTransparency = selected and 0 or 1,
+						radius = 5,
+						z = 41,
+					})
+					stroke(rb, C.white, 1, selected and 0.55 or 1)
+					local ic = icon(rb, row.icon, 15, 10, 8.5, selected and C.text or C.sub, { z = 42 })
+					local lbl = makeText(rb, "Lbl", row.label, 34, 0, rowW - 64, 32, { size = 13, color = selected and C.text or C.sub, z = 42 })
+					if #rows == 1 then
+						icon(rb, "chevron-right", 12, rowW - 22, 10, C.dim, { z = 42 })
+					end
+					rb.MouseEnter:Connect(function()
+						if not selected then
+							tweenProp(rb, "BackgroundTransparency", 0, 0.12, "outCubic")
+							tweenProp(lbl, "TextColor3", C.text, 0.12, "outCubic")
+							tweenProp(ic, "ImageColor3", C.text, 0.12, "outCubic")
+						end
+					end)
+					rb.MouseLeave:Connect(function()
+						if not selected then
+							tweenProp(rb, "BackgroundTransparency", 1, 0.14, "outCubic")
+							tweenProp(lbl, "TextColor3", C.sub, 0.14, "outCubic")
+							tweenProp(ic, "ImageColor3", C.sub, 0.14, "outCubic")
+						end
+					end)
+					rb.MouseButton1Click:Connect(function()
+						S.menuSelectedId = row.id
+						if closeFlyout then
+							closeFlyout(true)
+						end
+						if row.kind == "dash" then
+							showDashboard()
+						elseif row.tab then
+							openPage(row.tab, row.anchor)
+						end
+					end)
+					local key = "row_" .. tostring(row.id)
+					bindFlyoutRegion(rb, key)
+					S.flyoutRows[#S.flyoutRows + 1] = { btn = rb, row = row, key = key }
+					y = y + 32 + 2
+				end
+			end
+
+			stepFlyout = function()
+				if not flyout then
+					return
+				end
+				local to = tonumber(S.flyoutTo) or 0
+				if S.flyoutBusy or (S.flyoutP or 0) ~= to then
+					local dur = tonumber(S.flyoutDur) or 0
+					local p = 1
+					if dur > 0 then
+						p = clamp((S.animClock - (S.flyoutStart or 0)) / dur, 0, 1)
+					end
+					local from = tonumber(S.flyoutFrom) or 0
+					S.flyoutP = from + (to - from) * p
+					if p >= 1 then
+						S.flyoutP = to
+						S.flyoutBusy = false
+					end
+				end
+				local pv = S.flyoutP or 0
+				local e
+				if S.flyoutClosing then
+					-- Recolher: queda rapida no inicio e assentamento suave no fim.
+					e = 1 - pv * pv * pv
+				else
+					e = easeOutCubic(pv)
+				end
+				local hFrom = tonumber(S.flyoutHFrom) or 0
+				local hTo = tonumber(S.flyoutHTo) or 0
+				local h = hFrom + (hTo - hFrom) * e
+				if h < 1 then
+					h = 1
+				end
+				S.flyoutH = h
+				pcall(function()
+					flyout.Size = UDim2.fromOffset(tonumber(S.flyoutW) or 180, h)
+					flyout.Position = UDim2.fromOffset(67, tonumber(S.flyoutY) or 8)
+				end)
+				if (not S.flyoutOpen) and (S.flyoutP or 0) <= 0.001 then
+					S.flyoutP = 0
+					if flyout.Visible then
+						flyout.Visible = false
+					end
+				end
+			end
+
+			scheduleFlyoutClose = function(delay)
+				if not S.flyoutOpen then
+					return
+				end
+				if S.flyoutHover then
+					return
+				end
+				S.flyoutCloseAt = S.animClock + (tonumber(delay) or 0.12)
+			end
+
+			openFlyout = function(railId)
+				if not flyout or not FLYOUT[railId] then
+					return
+				end
+				if S.drawerOpen then
+					return
+				end
+				local w, h, top, showTitle = metricFlyout(railId)
+				if not w then
+					return
+				end
+				local wasOpen = S.flyoutOpen == true
+				local curH = wasOpen and (tonumber(S.flyoutH) or 0) or 0
+				local sameRail = wasOpen and S.flyoutRail == railId
+				S.flyoutCloseAt = nil
+				S.flyoutRail = railId
+				S.flyoutY = top
+				S.flyoutW = w
+				flyout.Size = UDim2.fromOffset(w, math.max(1, curH))
+				buildFlyoutRows(railId, w, h, showTitle)
+				S.flyoutClosing = false
+				if not wasOpen then
+					S.flyoutOpen = true
+					S.flyoutHFrom = curH
+					S.flyoutHTo = h
+					S.flyoutFrom = 0
+					S.flyoutTo = 1
+					S.flyoutStart = S.animClock
+					S.flyoutDur = 0.18
+					S.flyoutBusy = true
+					flyout.Visible = true
+				elseif not sameRail then
+					-- Troca de icone: morfa a altura exibida para a altura do novo grupo.
+					S.flyoutHFrom = curH
+					S.flyoutHTo = h
+					S.flyoutFrom = 0
+					S.flyoutTo = 1
+					S.flyoutStart = S.animClock
+					S.flyoutDur = 0.14
+					S.flyoutBusy = true
+				end
+				stepFlyout()
+				refreshRailHot()
+			end
+
+			closeFlyout = function(immediate)
+				local wasOpen = S.flyoutOpen == true
+				local pnow = tonumber(S.flyoutP) or 0
+				local curH = tonumber(S.flyoutH) or 0
+				S.flyoutCloseAt = nil
+				clearFlyoutRegions()
+				S.flyoutOpen = false
+				if (not wasOpen) and pnow <= 0.001 then
+					refreshRailHot()
+					return
+				end
+				S.flyoutHFrom = curH
+				S.flyoutHTo = 0
+				S.flyoutFrom = 1
+				S.flyoutTo = 0
+				S.flyoutClosing = true
+				S.flyoutStart = S.animClock
+				S.flyoutDur = (immediate == true) and 0 or 0.12
+				S.flyoutBusy = true
+				stepFlyout()
+				refreshRailHot()
+			end
+
+			-- ================= Coleta de dados =================
+			local function onRenderStep(dt)
+				if S.unloaded then
+					if S.fpsConn then
+						pcall(function()
+							S.fpsConn:Disconnect()
+						end)
+						S.fpsConn = nil
+					end
+					return
+				end
+				if type(dt) ~= "number" or dt <= 0 or dt ~= dt then
+					dt = 1 / 60
+				end
+				if dt > 0.25 then
+					dt = 0.25
+				end
+				S.animClock = S.animClock + dt
+				stepTweens()
+				S.fpsFrames = S.fpsFrames + 1
+				S.fpsAccum = S.fpsAccum + dt
+				S.slowFrames = S.slowFrames + 1
+				S.slowAccum = S.slowAccum + dt
+				S.cubeAngle = S.cubeAngle + dt * 55
+				if S.fpsAccum >= 0.25 then
+					local fps = S.fpsFrames / S.fpsAccum
+					S.fpsFrames = 0
+					S.fpsAccum = 0
+					if fps > 0 and fps == fps then
+						S.fps = fps
+						pushCapped(S.fpsFast, fps, 120)
+					end
+					if S.showDashboard and S.mode == "v2" then
+						renderFpsPlot()
+					end
+				end
+				if S.slowAccum >= 1.0 then
+					local fps = S.slowFrames / S.slowAccum
+					S.slowFrames = 0
+					S.slowAccum = 0
+					if fps > 0 and fps == fps then
+						pushCapped(S.fpsSlow, fps, 300)
+					end
+				end
+				-- Drawer aberto por hover fecha com atraso se o mouse sair e nao houver foco/pin.
+				if S.drawerCloseAt and S.animClock >= S.drawerCloseAt then
+					S.drawerCloseAt = nil
+					if S.drawerOpen and not S.drawerPinned and not S.drawerHover and not S.drawerSearchFocused and not S.headerSearchFocused then
+						setDrawer(false, { clearFocus = true })
+					end
+				end
+				stepDrawer()
+				if S.flyoutCloseAt and S.animClock >= S.flyoutCloseAt then
+					S.flyoutCloseAt = nil
+					if S.flyoutOpen and not S.flyoutHover then
+						closeFlyout(false)
+					end
+				end
+				stepFlyout()
+				if S.mode == "v2" then
+					if S.pageKey then
+						if (S.pageAnim or 1) < 1 then
+							S.pageAnim = math.min(1, (S.pageAnim or 0) + dt / 0.18)
+							local e = easeOutCubic(S.pageAnim)
+							pageHost.Position = UDim2.fromOffset(62, 70 + (1 - e) * 8)
+							if S.pageAnim >= 1 then
+								pageHost.Position = UDim2.fromOffset(62, 70)
+							end
+						end
+					elseif S.showDashboard then
+						if (S.dashAnim or 1) < 1 then
+							S.dashAnim = math.min(1, (S.dashAnim or 0) + dt / 0.2)
+							local e = easeOutCubic(S.dashAnim)
+							dashboard.Position = UDim2.fromOffset(0, (1 - e) * 6)
+							if S.dashAnim >= 1 then
+								dashboard.Position = UDim2.fromOffset(0, 0)
+							end
+						end
+					end
+					if S.showDashboard then
+						stepFpsAnim(dt)
+						stepNetAnim(dt)
+						renderCube()
+					end
+				end
+			end
+
+			refreshRunState = function()
+				local shouldRun = (not S.unloaded) and S.mode == "v2" and root.Visible and mainFrame.Visible and (uiLib.Toggled ~= false)
+				if shouldRun then
+					if not S.fpsConn then
+						S.fpsConn = RunService.RenderStepped:Connect(onRenderStep)
+					end
+				else
+					if S.fpsConn then
+						pcall(function()
+							S.fpsConn:Disconnect()
+						end)
+						S.fpsConn = nil
+					end
+				end
+			end
+
+			local function fetchAvatar()
+				if S.avatarBusy or S.avatarTried or S.unloaded then
+					return
+				end
+				S.avatarBusy = true
+				task.spawn(function()
+					local okA, url = pcall(function()
+						local content = Players:GetUserThumbnailAsync(localPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+						return content
+					end)
+					S.avatarBusy = false
+					if okA and type(url) == "string" and url ~= "" then
+						S.avatarTried = true
+						S.avatarUrl = url
+						applyAvatarAll(url)
+					else
+						S.avatarTried = false
+						S.lastAvatarAt = os.clock() + 10
+					end
+				end)
+			end
+
+			task.spawn(function()
+				while not S.unloaded do
+					task.wait(0.08)
+					if not S.unloaded then
+						local running = S.mode == "v2" and root.Visible and mainFrame.Visible and (uiLib.Toggled ~= false)
+						if running then
+							local now = os.clock()
+							if now - S.lastSessionAt >= 0.25 then
+								S.lastSessionAt = now
+								updateSessionTick()
+							end
+							if now - S.lastToggleAt >= 0.15 then
+								S.lastToggleAt = now
+								updateProtectionUi()
+							end
+							if now - S.lastPlayersAt >= 0.4 then
+								S.lastPlayersAt = now
+								local okP, count, maxP = pcall(function()
+									return #Players:GetPlayers(), Players.MaxPlayers
+								end)
+								if okP then
+									S.playerCount = tonumber(count) or 0
+									S.maxPlayers = tonumber(maxP) or 0
+									updateSessionGrid(S.playerCount, S.maxPlayers)
+								end
+								local okH, hp, mhp, hasHum = pcall(function()
+									local ch = localPlayer.Character
+									local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+									if hum then
+										return hum.Health, hum.MaxHealth, true
+									end
+									return 0, 100, false
+								end)
+								if okH then
+									S.health = tonumber(hp) or 0
+									S.maxHealth = tonumber(mhp) or 100
+									if hasHum then
+										updateSessionHealth(S.health, S.maxHealth)
+									else
+										if S.sessionCard then
+											S.sessionCard.Status.Text = '<font color="#9aa2a0">Loading</font>'
+										end
+									end
+								end
+							end
+							if now - S.lastPingAt >= 0.5 then
+								S.lastPingAt = now
+								local ping = 0
+								pcall(function()
+									ping = tonumber(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) or 0
+								end)
+								if ping < 0 or ping ~= ping then
+									ping = 0
+								end
+								updateRegionsUi(ping)
+							end
+							if now - S.lastNetAt >= 1.0 then
+								S.lastNetAt = now
+								local recv, send = 0, 0
+								pcall(function()
+									recv = tonumber(Stats.Network.ServerStatsItem["Receive kBps"]:GetValue()) or 0
+								end)
+								pcall(function()
+									send = tonumber(Stats.Network.ServerStatsItem["Send kBps"]:GetValue()) or 0
+								end)
+								if recv < 0 or recv ~= recv then
+									recv = 0
+								end
+								if send < 0 or send ~= send then
+									send = 0
+								end
+								S.downNow = recv
+								S.upNow = send
+								pushCapped(S.downHist, recv, 40)
+								pushCapped(S.upHist, send, 60)
+								updateNetUi()
+							end
+							if (not S.avatarTried) and (not S.avatarBusy) and now - S.lastAvatarAt >= 1.0 then
+								S.lastAvatarAt = now
+								fetchAvatar()
+							end
+						end
+					end
+				end
+			end)
+
+			-- ================= init + cleanup =================
+			task.spawn(function()
+				local ok, country = pcall(function()
+					return LocalizationService:GetCountryRegionForPlayerAsync(localPlayer)
+				end)
+				if ok and country and not S.unloaded and S.regionAuto then
+					S.regionIndex = pickRegionForCountry(country)
+					updateRegionsUi(S.ping)
+				end
+			end)
+			updateProtectionUi()
+			updateRegionsUi(0)
+			updateNetUi()
+			updateSessionTick()
+			updateSessionGrid(0, 0)
+			fetchAvatar()
+			S.mode = "v1"
+			activateV2()
+
+			do
+				local okTheme, themeErr = pcall(function()
+					local rgb = Color3.fromRGB
+					local ACCENT = rgb(255, 46, 77)
+					local ACCENT_SOFT = rgb(128, 34, 50)
+
+					local function key(c)
+						return string.format("%d,%d,%d", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
+					end
+					local function map(list)
+						local out = {}
+						for _, pair in ipairs(list) do
+							out[key(pair[1])] = pair[2]
+						end
+						return out
+					end
+
+					local BG = map({
+						{ C.page, rgb(7, 7, 9) },
+						{ C.card, rgb(18, 17, 22) },
+						{ C.header, rgb(11, 10, 14) },
+						{ C.footer, rgb(13, 12, 16) },
+						{ C.rail, rgb(11, 10, 14) },
+						{ C.input, rgb(22, 20, 27) },
+						{ C.hover, rgb(36, 27, 35) },
+						{ C.active, rgb(56, 24, 36) },
+						{ C.cell, rgb(40, 34, 43) },
+						{ C.line, rgb(40, 33, 42) },
+						{ C.land, rgb(92, 66, 80) },
+						{ C.pink, rgb(255, 120, 140) },
+						{ C.sub, rgb(190, 120, 135) },
+						{ C.white, ACCENT },
+						{ C.text, ACCENT },
+						{ rgb(232, 236, 234), ACCENT },
+						{ rgb(122, 129, 126), ACCENT_SOFT },
+						{ rgb(13, 17, 16), rgb(11, 9, 13) },
+						{ rgb(24, 29, 28), rgb(38, 14, 22) },
+						{ rgb(34, 40, 38), rgb(62, 18, 30) },
+					})
+					local TEXT = map({
+						{ C.text, rgb(248, 244, 247) },
+						{ C.sub, rgb(174, 162, 174) },
+						{ C.dim, rgb(118, 104, 118) },
+					})
+					local IMAGE = map({
+						{ C.sub, rgb(174, 162, 174) },
+						{ C.dim, rgb(118, 104, 118) },
+						{ rgb(196, 202, 200), ACCENT },
+						{ rgb(111, 119, 117), ACCENT_SOFT },
+					})
+					local STROKE = map({
+						{ C.border, rgb(58, 44, 56) },
+						{ C.borderMid, rgb(128, 64, 82) },
+						{ C.line, rgb(46, 36, 46) },
+						{ C.white, ACCENT },
+						{ rgb(154, 161, 159), ACCENT_SOFT },
+						{ rgb(213, 218, 216), ACCENT },
+					})
+
+					local seen = setmetatable({}, { __mode = "k" })
+					local function watch(inst, prop, colors)
+						local function swap()
+							local new_ = colors[key(inst[prop])]
+							if new_ then
+								inst[prop] = new_
+							end
+						end
+						swap()
+						inst:GetPropertyChangedSignal(prop):Connect(swap)
+					end
+					local function skin(inst)
+						if seen[inst] then
+							return
+						end
+						seen[inst] = true
+						if inst:IsA("UIStroke") then
+							watch(inst, "Color", STROKE)
+						elseif inst:IsA("GuiObject") then
+							watch(inst, "BackgroundColor3", BG)
+							if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+								watch(inst, "TextColor3", TEXT)
+								if inst:IsA("TextLabel") and inst.RichText then
+									local function rich()
+										local t = inst.Text
+										local n = t:gsub("#9aa2a0", "#aea2ae"):gsub("#f0f4f3", "#f8f4f7")
+										if n ~= t then
+											inst.Text = n
+										end
+									end
+									rich()
+									inst:GetPropertyChangedSignal("Text"):Connect(rich)
+								end
+							elseif inst:IsA("ImageLabel") then
+								watch(inst, "ImageColor3", IMAGE)
+							end
+						end
+					end
+
+					local function round(inst, radius)
+						local c = inst:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+						c.CornerRadius = UDim.new(0, radius)
+						c.Parent = inst
+					end
+					local function gradient(inst, a, b, rotation)
+						local g = inst:FindFirstChildOfClass("UIGradient") or Instance.new("UIGradient")
+						g.Color = ColorSequence.new(a, b)
+						g.Rotation = rotation
+						g.Parent = inst
+						return g
+					end
+
+					for _, inst in ipairs(root:GetDescendants()) do
+						skin(inst)
+					end
+					skin(root)
+					root.DescendantAdded:Connect(skin)
+
+					-- moldura da janela
+					round(stage, 14)
+					local frameStroke = stage:FindFirstChildOfClass("UIStroke")
+					if frameStroke then
+						frameStroke.Color = rgb(255, 255, 255)
+						frameStroke.Thickness = 1.5
+						frameStroke.Transparency = 0
+						gradient(frameStroke, ACCENT, rgb(48, 34, 48), 55)
+					end
+
+					-- cards: profundidade, cantos, linha de destaque e brilho no hover
+					local dashboard = S.dashboard
+					for _, card in ipairs(dashboard:GetChildren()) do
+						if card:IsA("Frame") then
+							round(card, 12)
+							gradient(card, rgb(255, 255, 255), rgb(178, 172, 184), 90)
+							local top = new("Frame", {
+								Name = "AccentLine",
+								BackgroundColor3 = ACCENT,
+								BorderSizePixel = 0,
+								Size = UDim2.new(1, -32, 0, 2),
+								Position = UDim2.fromOffset(16, 0),
+								ZIndex = 12,
+							}, card)
+							local fade = Instance.new("UIGradient")
+							fade.Transparency = NumberSequence.new({
+								NumberSequenceKeypoint.new(0, 1),
+								NumberSequenceKeypoint.new(0.5, 0),
+								NumberSequenceKeypoint.new(1, 1),
+							})
+							fade.Parent = top
+							local st = card:FindFirstChildOfClass("UIStroke")
+							if st then
+								card.MouseEnter:Connect(function()
+									tweenProp(st, "Color", ACCENT_SOFT, 0.18, "outCubic")
+								end)
+								card.MouseLeave:Connect(function()
+									tweenProp(st, "Color", rgb(58, 44, 56), 0.25, "outCubic")
+								end)
+							end
+						end
+					end
+
+					-- grade alinhada
+					local layout = {
+						DownloadCard = { 77, 602, 286 },
+						UploadCard = { 374, 602, 273 },
+						QuickAccessCard = { 658, 602, 285 },
+					}
+					for name, box in pairs(layout) do
+						local card = dashboard:FindFirstChild(name)
+						if card then
+							card.Position = UDim2.fromOffset(box[1], box[2])
+							card.Size = UDim2.fromOffset(box[3], 243)
+						end
+					end
+
+					-- logo do rail em destaque
+					local rail = stage:FindFirstChild("Rail")
+					local logo = rail and rail:FindFirstChild("Ic___logo")
+					if logo then
+						logo.ImageColor3 = ACCENT
+					end
+				end)
+				if not okTheme then
+					warn("resonancelab tema: " .. tostring(themeErr))
+				end
+			end
+
+
+			registerCleanup(function()
+				S.unloaded = true
+				if S.fpsConn then
+					pcall(function()
+						S.fpsConn:Disconnect()
+					end)
+					S.fpsConn = nil
+				end
+				if S.viewportConn then
+					pcall(function()
+						S.viewportConn:Disconnect()
+					end)
+					S.viewportConn = nil
+				end
+				if S.visibleConn then
+					pcall(function()
+						S.visibleConn:Disconnect()
+					end)
+					S.visibleConn = nil
+				end
+				if S.restoreV1Visuals then
+					pcall(S.restoreV1Visuals)
+				end
+				if S.root then
+					pcall(function()
+						S.root.Visible = false
+						S.root:Destroy()
+					end)
+					S.root = nil
+				end
+				if S.v1Float then
+					pcall(function()
+						S.v1Float:Destroy()
+					end)
+					S.v1Float = nil
+				end
+			end)
+		end
+
+		local ok, err = pcall(buildV2)
+		if not ok then
+			pcall(function()
+				local mf = window and window.MainFrame
+				if mf then
+					local host = mf.Parent
+					local badRoot = host and host:FindFirstChild("RLV2Root") or mf:FindFirstChild("RLV2Root")
+					if badRoot then
+						badRoot:Destroy()
+					end
+					local badFloat = mf:FindFirstChild("RLV2FloatButton")
+					if badFloat then
+						badFloat:Destroy()
+					end
+				end
+			end)
+			warn("resonancelab v2 init failed: " .. tostring(err))
+		end
+	end
